@@ -110,6 +110,13 @@
   </style>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
+    <section style="background:#f0f6ff;padding:12px 5%;font-size:14px;line-height:1.7" aria-live="polite">
+      <b>收盘价来源 · Yahoo Finance ｜ 对照 · Nasdaq、腾讯证券 ｜ 历史校正 · 腾讯证券与新浪</b>
+      <div id="auditStatus">正在核验，尚未确认</div>
+      <strong id="manualWarning" style="color:#a13a08"></strong>
+      <details><summary style="cursor:pointer">逐只核验详情与行情更新时间</summary><div id="auditRows"></div></details>
+      <small>各市场本币，按拆股调整，不计现金股息。五个自然年含本年截至最新收盘，年、月累计从展示期前一年末起算。单期对比上期末。仅核验收盘价，日内高低价未独立核实。</small>
+    </section>
 
   <!-- 顶部导航栏 -->
   <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
@@ -218,7 +225,7 @@
     <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
         <div>
-          <h2 id="chartTitle" class="text-base font-bold text-slate-900">累计涨跌幅横向对比（以首个有效收盘为 0% 基准）</h2>
+          <h2 id="chartTitle" class="text-base font-bold text-slate-900">累计涨跌幅横向对比（以展示期之前的年末收盘为基准）</h2>
           <p id="chartSubtitle" class="text-xs text-slate-500 mt-0.5">悬停或轻触折线图查看各标的收盘价与涨跌幅；缺失数据不连线。</p>
         </div>
         <div id="chartWarningBadge" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
@@ -266,7 +273,7 @@
         </svg>
         <div>
           <span class="font-semibold">数据口径说明：</span>
-          数据采用 Yahoo Finance 日线 Close 口径（拆股调整，非含股息总回报；各自本币）。只纳入已结束交易日；每月及每年取最后有效收盘，未能核实的数据留空。手动修改仅作用于本次页面。<div id="dataStatus" class="font-semibold mt-1">正在读取行情，请稍候…</div>
+          数据采用 Yahoo Finance 日线 Close 口径（拆股调整，非含股息总回报；各自本币）。只纳入已结束交易日；每月及每年取最后有效收盘，未核实的收盘价以顶部警告为准，缺失显示 —。手动修改仅作用于本次页面。<div id="dataStatus" class="font-semibold mt-1">正在读取行情，请稍候…</div>
         </div>
       </div>
 
@@ -550,6 +557,9 @@
     // =========================================================================
     // 2. 工具函数
     // =========================================================================
+    function basePrice(stock) {
+      return currentPeriod === 'annual' ? stock.annualBase : stock.monthlyBase;
+    }
     function getLabels() {
       return currentPeriod === 'annual' ? ANNUAL_LABELS : MONTHLY_LABELS;
     }
@@ -678,7 +688,7 @@
 
       const warnBadge = document.getElementById('chartWarningBadge');
       if (currentMetric === 'pct') {
-        document.getElementById('chartTitle').textContent = `${periodText} · 累计涨跌幅横向对比（首个有效收盘为 0% 基准）`;
+        document.getElementById('chartTitle').textContent = `${periodText} · 累计涨跌幅横向对比（展示期之前的年末收盘为基准）`;
         warnBadge.classList.add('hidden');
       } else {
         document.getElementById('chartTitle').textContent = `${periodText} · 原始收盘价对比（各币种原价）`;
@@ -704,7 +714,7 @@
       const valid = v => typeof v === 'number' && Number.isFinite(v);
       const series = stocks.filter(s => selectedTickers.has(s.ticker)).map(stock => {
         const raw = getSeries(stock);
-        const base = raw.find(v => valid(v) && v !== 0);
+        const base = basePrice(stock);
         return {stock, raw, base, data:raw.map(v => !valid(v) ? null : currentMetric === 'pct' ? (base ? (v-base)/base*100 : null) : v)};
       });
       for(const item of series){
@@ -826,7 +836,7 @@
       tbody.innerHTML = selectedStocks.map(stock => {
         const series = getSeries(stock);
         const validVals = series.filter(v => v !== null && v !== undefined && !Number.isNaN(v));
-        const firstValid = validVals.length > 0 ? validVals[0] : null;
+        const firstValid = basePrice(stock);
         const lastValid = validVals.length > 0 ? validVals[validVals.length - 1] : null;
         const totalPct = (firstValid && lastValid) ? ((lastValid - firstValid) / firstValid) * 100 : null;
         const maxVal = validVals.length > 0 ? Math.max(...validVals) : null;
@@ -838,14 +848,7 @@
             cellsHtml += `<td class="px-3 py-3 text-right text-slate-300">—</td>`;
             return;
           }
-          // 计算相对于上一个有效值的涨跌
-          let prevValid = null;
-          for (let j = i - 1; j >= 0; j--) {
-            if (series[j] !== null && series[j] !== undefined && !Number.isNaN(series[j])) {
-              prevValid = series[j];
-              break;
-            }
-          }
+          const prevValid = i ? series[i-1] : firstValid;
           const momPct = (prevValid && prevValid !== 0) ? ((v - prevValid) / prevValid) * 100 : null;
           const cumPct = (firstValid && firstValid !== 0) ? ((v - firstValid) / firstValid) * 100 : null;
 
@@ -859,7 +862,7 @@
             cellsHtml += `
               <td class="px-3 py-3 text-right">
                 <div class="font-medium text-slate-800 text-xs">${formatPrice(v, stock.currency)}</div>
-                <div class="text-[11px] ${momPct === null ? 'text-slate-300' : pctColorClass(momPct)} mt-0.5">${momPct === null ? '期初基准' : formatPct(momPct)}</div>
+                <div class="text-[11px] ${momPct === null ? 'text-slate-300' : pctColorClass(momPct)} mt-0.5">${momPct === null ? '缺少基准' : formatPct(momPct)}</div>
               </td>`;
           }
         });
@@ -979,7 +982,7 @@
           newSeries.push(null);
         } else {
           const num = parseFloat(valStr);
-          newSeries.push(Number.isNaN(num) ? null : num);
+          newSeries.push(!Number.isFinite(num) || num<=0 ? null : num);
         }
       });
 
@@ -988,7 +991,7 @@
       } else {
         stock.monthly = newSeries;
       }
-      stock.isDemo = false; stock.manual = true; document.getElementById("dataStatus").textContent = "本页包含手动修改，刷新恢复在线行情。";
+      stock.isDemo = false; stock.manual = true; document.getElementById('manualWarning').textContent='⚠ 手动修改未核实，核验仅针对在线原始行情'; document.getElementById("dataStatus").textContent = "本页包含手动修改，刷新恢复在线行情。";
 
       // 自动切换并选中该股票，便于用户立刻看到更新效果
       selectedTickers.add(stock.ticker);
@@ -1013,7 +1016,7 @@
       const rows = selectedStocks.map(stock => {
         const series = getSeries(stock);
         const valid = series.filter(v => v !== null && v !== undefined && !Number.isNaN(v));
-        const first = valid.length ? valid[0] : null;
+        const first = basePrice(stock);
         const last = valid.length ? valid[valid.length - 1] : null;
         const pct = (first && last) ? (((last - first) / first) * 100).toFixed(2) : '';
         const max = valid.length ? Math.max(...valid).toFixed(2) : '';
@@ -1172,6 +1175,7 @@
       });
 
       document.getElementById('resetDefaultDataBtn').addEventListener('click', () => {
+        document.getElementById('manualWarning').textContent='';
         stocks = JSON.parse(JSON.stringify(onlineStocks));
         renderModalInputs();
         updateAll();
@@ -1194,12 +1198,12 @@
         const {ticker, name} = stock;
         filter.add(new Option(`${ticker} · ${name}`, ticker));
         const points = new Map();
-        let previous = null;
+        let previous = null, previousDate='';
         // Compute before slicing so the oldest displayed day has a baseline.
         for (const [date, close] of snapshot.stocks[ticker]?.daily || []) {
           if (!Number.isFinite(close) || close <= 0) continue;
-          points.set(date, {close, change: previous === null ? null : (close / previous - 1) * 100});
-          previous = close;
+          points.set(date, {close, change: previous === null || snapshot.stocks[ticker].audit.missing.some(d=>d>previousDate && d<date) ? null : (close / previous - 1) * 100});
+          previous = close; previousDate=date;
         }
         return {...stock, points};
       });
@@ -1225,7 +1229,7 @@
               return '<td class="px-4 text-slate-400">—</td>';
             }
             const {close, change} = point;
-            row.push(close.toFixed(2), change === null ? '' : change.toFixed(2) + '%');
+            row.push(close, change === null ? '' : change.toFixed(2) + '%');
             return `<td class="px-4 py-2">${formatPrice(close, s.currency)}<div class="text-xs ${pctColorClass(change)}">${formatPct(change)}</div></td>`;
           });
           csv.push(row);
@@ -1252,11 +1256,21 @@
         const res=await fetch('/api/snapshot',{cache:'no-store'});
         if(!res.ok) throw Error('数据接口暂不可用');
         const d=await res.json();
+        const entries=Object.entries(d.stocks);
+        const bad=entries.filter(([,p])=>!p.audit?.verified).map(([t])=>t);
+        const banner=document.getElementById('auditStatus');
+        banner.style.color=bad.length?'#9a3412':'#155e52';
+        banner.textContent='最近刷新 '+d.fetchedAt+'（北京） · '+(13-bad.length)+'/13 收盘价核验通过'+(bad.length?' · ⚠ 尚未完全核实：'+bad.join('、')+'，详见下方':'');
+        for(const [t,p] of entries){
+          const row=document.createElement('div'), a=p.audit;
+          row.textContent=t+' · 行情截至 '+(p.latestDate||'—')+' · 更新 '+(p.updated||'—')+' · '+a.source+' 一致 '+a.matched+'/'+p.count+' · 历史校正 '+p.corrected.length+' 条 · '+(a.verified?'通过':'⚠ '+a.warnings.join('，'));
+          document.getElementById('auditRows').append(row);
+        }
         displayYear=d.year;
         ANNUAL_LABELS=Array.from({length:5},(_,i)=>String(displayYear-4+i));
         onlineStocks=DEFAULT_STOCKS.map(s=>{
           const p=d.stocks[s.ticker];
-          return {...s,ytdRange:p?.ytdRange||null,latestDate:p?.latestDate||null,annual:p?.annual||Array(5).fill(null),monthly:p?.monthly||Array(12).fill(null),isDemo:!p?.latestDate||Boolean(p?.error)};
+          return {...s,annualBase:p?.annualBase,monthlyBase:p?.monthlyBase,ytdRange:p?.ytdRange||null,latestDate:p?.latestDate||null,annual:p?.annual||Array(5).fill(null),monthly:p?.monthly||Array(12).fill(null),isDemo:!p?.latestDate||Boolean(p?.error)};
         });
         stocks=JSON.parse(JSON.stringify(onlineStocks));
         document.getElementById('dataStatus').textContent='成功取得 '+d.available+'/13 只；'+(d.errors.length?'缺失/过期：'+d.errors.join('、'):'所有标的均返回历史行情')+'。各市场日期可能不同。';
@@ -1264,6 +1278,7 @@
         updateAll();
         initDaily(d);
       } catch(e) {
+        document.getElementById('auditStatus').textContent='⚠ 加载失败，未核实';
         document.getElementById('dailyInfo').textContent='行情暂不可用，请刷新重试。';
         document.getElementById('dataStatus').textContent='在线行情暂不可用，请稍后刷新。不会展示演示价格。';
         document.getElementById('dataFooter').textContent='行情加载失败';
