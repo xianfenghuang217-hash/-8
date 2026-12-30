@@ -76,6 +76,37 @@
     .trend-tooltip-value {font-variant-numeric:tabular-nums;margin-left:8px;}
     .hidden {display:none!important;}
     @media(max-width:640px){.trend-legend{gap:6px 10px;font-size:11px}.trend-plot{height:330px}.trend-tooltip{font-size:11px}}
+
+    /* Year-to-date intraday range comparison, independent of external chart libraries. */
+    .ytd-head {display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin-bottom:16px;}
+    .ytd-title {font-size:16px;font-weight:700;color:#0f172a;margin:0;}
+    .ytd-copy {font-size:12px;color:#64748b;margin-top:5px;line-height:1.6;}
+    .ytd-sort {font-size:12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#334155;padding:8px;max-width:100%;}
+    .ytd-key {display:flex;gap:14px;align-items:center;flex-wrap:wrap;color:#64748b;font-size:11px;margin:8px 0 12px;}
+    .ytd-dot {height:9px;width:9px;display:inline-block;background:#1e40af;border:2px solid white;outline:1px solid #1e40af;border-radius:50%;margin-right:5px;}
+    .ytd-axis {position:relative;height:20px;margin:0 1px 4px;color:#64748b;font-size:11px;display:flex;justify-content:space-between;}
+    .ytd-list {display:flex;flex-direction:column;gap:12px;}
+    .ytd-row {display:grid;grid-template-columns:minmax(120px,1fr) minmax(280px,2.25fr) minmax(285px,2fr);gap:18px;align-items:center;padding:14px 12px;border:1px solid #e2e8f0;border-radius:12px;}
+    .ytd-stock {display:flex;align-items:center;gap:8px;min-width:0;}
+    .ytd-stock-swatch {flex:0 0 10px;height:10px;border-radius:999px;}
+    .ytd-stock-name {font-size:14px;font-weight:700;color:#0f172a;}
+    .ytd-stock-code {font-size:11px;color:#64748b;margin-top:3px;}
+    .ytd-range {min-width:0;padding:2px 3px;}
+    .ytd-track {height:12px;position:relative;border-radius:6px;background:repeating-linear-gradient(to right,#eff3f9 0,#eff3f9 calc(25% - 1px),#d8e0ec calc(25% - 1px),#d8e0ec 25%);margin:4px 0 11px;}
+    .ytd-fill {height:12px;left:0;top:0;position:absolute;border-radius:6px;opacity:.78;min-width:1px;}
+    .ytd-marker {position:absolute;width:13px;height:13px;top:50%;transform:translate(-50%,-50%);border:2px solid white;outline:1px solid #1e293b;border-radius:100%;background:#0f172a;box-shadow:0 1px 4px #0f172a30;}
+    .ytd-prices {display:flex;justify-content:space-between;gap:8px;font-size:11px;color:#64748b;line-height:1.45;}
+    .ytd-price strong {display:block;font-size:13px;color:#0f172a;font-variant-numeric:tabular-nums;}
+    .ytd-price:last-child{text-align:right;}
+    .ytd-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:right;}
+    .ytd-metric {font-size:11px;color:#64748b;white-space:nowrap;}
+    .ytd-metric strong {display:block;font-size:14px;font-variant-numeric:tabular-nums;color:#0f172a;margin-top:4px;}
+    .ytd-metric .ytd-negative {color:#16a34a;}
+    .ytd-metric .ytd-positive {color:#dc2626;}
+    .ytd-unavailable {grid-column:2/-1;color:#64748b;font-size:12px;}
+    .ytd-empty {background:#f8fafc;color:#64748b;padding:18px;text-align:center;border-radius:10px;font-size:13px;}
+    @media(max-width:1000px){.ytd-row{grid-template-columns:125px minmax(0,1fr);gap:10px 15px}.ytd-metrics{grid-column:2}.ytd-metric{text-align:left}.ytd-unavailable{grid-column:2}}
+    @media(max-width:560px){.ytd-row{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:11px}.ytd-metric strong{font-size:13px}.ytd-price strong{font-size:12px}.ytd-price{text-align:left}}
   </style>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
@@ -205,6 +236,25 @@
         <div id="chartEmptyState" class="trend-empty" role="status" hidden></div>
         <div id="trendTooltip" class="trend-tooltip" aria-live="polite" hidden></div>
       </div>
+    </section>
+
+    <!-- 年内盘中高低点对比 -->
+    <section id="yearRangeSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6">
+      <div class="ytd-head">
+        <div>
+          <h2 id="yearRangeTitle" class="ytd-title">年内最高价与最低价对比</h2>
+          <p class="ytd-copy">用当年已完成交易日的盘中 High / Low 及最新 Close；条形长度按各股低点为 0% 的统一涨幅尺度比较，圆点为最新收盘所在位置。</p>
+        </div>
+        <label class="ytd-copy">排序 <select id="yearRangeSort" class="ytd-sort" aria-label="年内区间排序">
+          <option value="spread">高低价差：从大到小</option>
+          <option value="fromHigh">距最高点：跌幅从大到小</option>
+          <option value="fromLow">距最低点：涨幅从大到小</option>
+          <option value="original">原标的顺序</option>
+        </select></label>
+      </div>
+      <div class="ytd-key"><span><span class="ytd-dot"></span>最新收盘价</span><span>区间左端：年内最低点 · 彩条右端：年内最高点</span><span id="yearRangeStatus"></span></div>
+      <div id="yearRangeList" class="ytd-list" aria-live="polite"></div>
+      <p class="ytd-copy" style="margin-top:14px">高低价差 = 最高价 ÷ 最低价 − 1；距最高点 = 最新收盘 ÷ 最高价 − 1；距最低点 = 最新收盘 ÷ 最低价 − 1。各自本币，拆股调整、不含股息。高低价差不代表最大回撤（不考虑高低点发生先后）。</p>
     </section>
 
     <!-- 4. 横向对比明细表卡片 -->
@@ -971,14 +1021,72 @@
     // =========================================================================
     // 9. 事件绑定与初始化
     // =========================================================================
+    function renderYearRanges() {
+      const list=document.getElementById('yearRangeList');
+      const status=document.getElementById('yearRangeStatus');
+      const selected=onlineStocks.filter(s=>selectedTickers.has(s.ticker));
+      document.getElementById('yearRangeTitle').textContent=displayYear+'年内最高价与最低价对比';
+      list.replaceChildren();
+      const valid=r=>r && r.complete && [r.high,r.low,r.latestClose,r.spreadPct,r.fromHighPct,r.fromLowPct].every(Number.isFinite) && r.high>=r.low && r.low>0;
+      const allValid=onlineStocks.filter(s=>valid(s.ytdRange));
+      const available=selected.filter(s=>valid(s.ytdRange));
+      status.textContent='当前选中 '+selected.length+' 只 · 有效区间 '+available.length+' 只';
+      const el=(tag,cls,txt,parent)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;if(parent)parent.append(n);return n;};
+      if(!selected.length){el('div','ytd-empty','未选择标的，请先在上方勾选股票。',list);return;}
+      const maxSpread=Math.max(1,...allValid.map(s=>s.ytdRange.spreadPct));
+      const rawStep=maxSpread/4;
+      const power=10**Math.floor(Math.log10(rawStep));
+      const tick=[1,2,2.5,5,10].map(v=>v*power).find(v=>v>=rawStep)||10*power;
+      const scale=tick*4;
+      const sort=document.getElementById('yearRangeSort').value;
+      if(sort!=='original'){
+        const key=sort==='spread'?'spreadPct':sort==='fromHigh'?'fromHighPct':'fromLowPct';
+        selected.sort((a,b)=>{
+          if(valid(a.ytdRange)!==valid(b.ytdRange))return valid(a.ytdRange)?-1:1;
+          if(!valid(a.ytdRange))return 0;
+          return sort==='fromHigh'?a.ytdRange[key]-b.ytdRange[key]:b.ytdRange[key]-a.ytdRange[key];
+        });
+      }
+      for(const s of selected){
+        const r=s.ytdRange;
+        const row=el('div','ytd-row',undefined,list);row.dataset.ticker=s.ticker;
+        const stock=el('div','ytd-stock',undefined,row);
+        const swatch=el('span','ytd-stock-swatch',undefined,stock);swatch.style.background=s.color;
+        const name=el('div','',undefined,stock);
+        el('div','ytd-stock-name',s.name,name);el('div','ytd-stock-code',s.ticker+' · '+s.currency,name);
+        if(!valid(r)){el('div','ytd-unavailable',r?'日线高低价数据不完整，暂不计算。':'等待有效的本年 High / Low 数据。',row);continue;}
+        if(s.isDemo)el('div','ytd-stock-code','缓存行情 · '+r.latestDate,name);
+        else el('div','ytd-stock-code','截至 '+r.latestDate,name);
+        const chart=el('div','ytd-range',undefined,row);
+        const axis=el('div','ytd-axis',undefined,chart);
+        for(let i=0;i<=4;i++)el('span','',Number((tick*i).toFixed(1))+'%',axis);
+        const track=el('div','ytd-track',undefined,chart);
+        track.setAttribute('role','img');
+        track.setAttribute('aria-label',s.name+' 年内低点 '+formatPrice(r.low,s.currency)+'，高点 '+formatPrice(r.high,s.currency)+'，最新 '+formatPrice(r.latestClose,s.currency));
+        const fill=el('div','ytd-fill',undefined,track);fill.style.width=Math.max(0,Math.min(100,r.spreadPct/scale*100))+'%';fill.style.backgroundColor=s.color;
+        const marker=el('span','ytd-marker',undefined,track);marker.style.left=Math.max(0,Math.min(100,r.fromLowPct/scale*100))+'%';marker.title='最新收盘 '+formatPrice(r.latestClose,s.currency);
+        const prices=el('div','ytd-prices',undefined,chart);
+        for(const [label,value,date] of [['最低价',r.low,r.lowDate],['最新收盘',r.latestClose,r.latestDate],['最高价',r.high,r.highDate]]){
+          const item=el('div','ytd-price',label,prices);
+          el('strong','',formatPrice(value,s.currency),item);el('span','',date||'—',item);
+        }
+        const metrics=el('div','ytd-metrics',undefined,row);
+        for(const [name,value,color] of [['高低价差',r.spreadPct,''],['距最高点',r.fromHighPct,'ytd-negative'],['距最低点',r.fromLowPct,'ytd-positive']]){
+          const item=el('div','ytd-metric',name,metrics);el('strong',color,formatPct(value),item);
+        }
+      }
+    }
+
     function updateAll() {
       renderStockPills();
       renderControls();
       renderTable();
       renderChart();
+      renderYearRanges();
     }
 
     function initEvents() {
+      document.getElementById('yearRangeSort').addEventListener('change',renderYearRanges);
       // 快捷筛选按钮
       document.querySelectorAll('.preset-btn').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1063,7 +1171,7 @@
         ANNUAL_LABELS=Array.from({length:5},(_,i)=>String(displayYear-4+i));
         onlineStocks=DEFAULT_STOCKS.map(s=>{
           const p=d.stocks[s.ticker];
-          return {...s,latestDate:p?.latestDate||null,annual:p?.annual||Array(5).fill(null),monthly:p?.monthly||Array(12).fill(null),isDemo:!p?.latestDate||Boolean(p?.error)};
+          return {...s,ytdRange:p?.ytdRange||null,latestDate:p?.latestDate||null,annual:p?.annual||Array(5).fill(null),monthly:p?.monthly||Array(12).fill(null),isDemo:!p?.latestDate||Boolean(p?.error)};
         });
         stocks=JSON.parse(JSON.stringify(onlineStocks));
         document.getElementById('dataStatus').textContent='成功取得 '+d.available+'/13 只；'+(d.errors.length?'缺失/过期：'+d.errors.join('、'):'所有标的均返回历史行情')+'。各市场日期可能不同。';
