@@ -6,15 +6,13 @@
   <title>多股票年度 / 月度收盘价横向对比仪表盘</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Chart.js -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <!-- Google Fonts: Inter & Noto Sans SC -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <script>
-    tailwind.config = {
+    if (window.tailwind) tailwind.config = {
       theme: {
         extend: {
           fontFamily: {
@@ -61,6 +59,23 @@
     .sticky-col-shadow {
       box-shadow: 2px 0 8px -2px rgba(15, 23, 42, 0.06);
     }
+
+    /* Native trend chart: no chart-library/CDN dependency. */
+    .trend-legend {display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:0 0 12px; min-height:22px; font-size:12px; color:#334155;}
+    .trend-legend-item {display:inline-flex; align-items:center; gap:5px; white-space:nowrap;}
+    .trend-legend-swatch {width:10px;height:10px;border:2px solid;border-radius:50%;background:white;display:inline-block;box-sizing:border-box;}
+    .trend-plot {height:clamp(310px,38vw,420px); width:100%; position:relative; min-width:0;}
+    .trend-plot svg {display:block;width:100%;height:100%;overflow:visible;touch-action:pan-y;outline-offset:3px;font-family:Inter,"Noto Sans SC",system-ui,sans-serif;}
+    .trend-empty {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#f8fafc;border-radius:10px;color:#64748b;font-size:14px;text-align:center;padding:20px;}
+    .trend-tooltip {position:absolute;z-index:5;top:12px;max-width:calc(100% - 12px);max-height:90%;overflow-y:auto;background:#0f172a;color:white;border-radius:9px;font-size:12px;line-height:1.55;padding:10px 12px;box-shadow:0 5px 15px #0f172a30;pointer-events:none;}
+    .trend-tooltip[hidden], .trend-empty[hidden] {display:none;}
+    .trend-tooltip-title {font-size:13px;font-weight:700;margin-bottom:4px;}
+    .trend-tooltip-row {display:flex;align-items:center;gap:6px;white-space:nowrap;}
+    .trend-tooltip-dot {width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0;}
+    .trend-tooltip-name {flex:1;}
+    .trend-tooltip-value {font-variant-numeric:tabular-nums;margin-left:8px;}
+    .hidden {display:none!important;}
+    @media(max-width:640px){.trend-legend{gap:6px 10px;font-size:11px}.trend-plot{height:330px}.trend-tooltip{font-size:11px}}
   </style>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
@@ -173,7 +188,7 @@
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
         <div>
           <h2 id="chartTitle" class="text-base font-bold text-slate-900">累计涨跌幅横向对比（以首个有效收盘为 0% 基准）</h2>
-          <p id="chartSubtitle" class="text-xs text-slate-500 mt-0.5">鼠标悬停查看各标的在对应周期的具体收盘价与涨跌幅；缺失数据不连线。</p>
+          <p id="chartSubtitle" class="text-xs text-slate-500 mt-0.5">悬停或轻触折线图查看各标的收盘价与涨跌幅；缺失数据不连线。</p>
         </div>
         <div id="chartWarningBadge" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
           <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -183,19 +198,12 @@
         </div>
       </div>
 
-      <!-- 图表容器 -->
-      <div class="relative w-full h-[360px] sm:h-[420px]">
-        <canvas id="comparisonChart"></canvas>
-        <!-- 空状态遮罩 -->
-        <div id="chartEmptyState" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-white/95 rounded-xl text-center p-6">
-          <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mb-3">
-            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-            </svg>
-          </div>
-          <p class="text-sm font-semibold text-slate-700">当前未选中任何标的</p>
-          <p class="text-xs text-slate-500 mt-1">请在上方点击股票标签或使用快捷按钮选择至少一只标的进行对比</p>
-        </div>
+      <!-- Native SVG trend visualization -->
+      <div id="trendLegend" class="trend-legend" aria-label="图例"></div>
+      <div id="trendPlot" class="trend-plot">
+        <svg id="comparisonChart" role="img" tabindex="0" aria-label="股票趋势折线图；左右方向键可查看各周期数据"></svg>
+        <div id="chartEmptyState" class="trend-empty" role="status" hidden></div>
+        <div id="trendTooltip" class="trend-tooltip" aria-live="polite" hidden></div>
       </div>
     </section>
 
@@ -461,7 +469,7 @@
     let selectedTickers = new Set(['IVV', 'QQQ', 'MSFT', 'BRK-B', 'NVDA']);
     let currentPeriod = 'monthly'; // 默认展示月度对比（更能直观体现2026港A股真实月度数据）
     let currentMetric = 'pct';     // 'pct' (累计涨跌幅%) | 'raw' (原始收盘价)
-    let chartInstance = null;
+    let chartHoverIndex = -1;
 
     // 弹窗内部状态
     let modalPeriod = 'monthly';
@@ -610,132 +618,107 @@
     // 5. 渲染 Chart.js 交互式折线图
     // =========================================================================
     function renderChart() {
-      const selectedStocks = stocks.filter(s => selectedTickers.has(s.ticker));
-      const emptyState = document.getElementById('chartEmptyState');
-
-      if (selectedStocks.length === 0) {
-        emptyState.classList.remove('hidden');
-        if (chartInstance) {
-          chartInstance.destroy();
-          chartInstance = null;
-        }
-        return;
-      }
-      emptyState.classList.add('hidden');
-
+      const svg = document.getElementById('comparisonChart');
+      const plot = document.getElementById('trendPlot');
+      const legend = document.getElementById('trendLegend');
+      const empty = document.getElementById('chartEmptyState');
+      const tooltip = document.getElementById('trendTooltip');
+      svg.replaceChildren();
+      legend.replaceChildren();
+      tooltip.hidden = true;
+      chartHoverIndex = -1;
       const labels = getLabels();
-
-      const datasets = selectedStocks.map(stock => {
-        const rawData = getSeries(stock);
-        const firstValid = rawData.find(v => v !== null && v !== undefined && !Number.isNaN(v) && v !== 0);
-
-        const dataPoints = rawData.map(v => {
-          if (v === null || v === undefined || Number.isNaN(v)) return null;
-          if (currentMetric === 'pct') {
-            if (!firstValid) return null;
-            return Number((((v - firstValid) / firstValid) * 100).toFixed(2));
-          }
-          return v;
-        });
-
-        return {
-          label: `${stock.name} (${stock.ticker})`,
-          data: dataPoints,
-          rawPrices: rawData,
-          currency: stock.currency,
-          firstValid: firstValid,
-          borderColor: stock.color,
-          backgroundColor: stock.color,
-          borderWidth: 2.5,
-          pointRadius: 3.5,
-          pointHoverRadius: 6,
-          pointBackgroundColor: '#ffffff',
-          pointBorderWidth: 2,
-          tension: 0.22,
-          spanGaps: false,
-          segment: {
-            // 对缺失月份（如港A股9-10月）跨过的线段使用虚线样式
-            borderDash: ctx => (ctx.p0.skip || ctx.p1.skip ? [6, 5] : undefined),
-          }
-        };
+      const fmt = v => currentMetric === 'pct' ? (v>0?'+':'')+Number(v.toFixed(2))+'%' : Number(v.toFixed(2)).toLocaleString('en-US');
+      const valid = v => typeof v === 'number' && Number.isFinite(v);
+      const series = stocks.filter(s => selectedTickers.has(s.ticker)).map(stock => {
+        const raw = getSeries(stock);
+        const base = raw.find(v => valid(v) && v !== 0);
+        return {stock, raw, base, data:raw.map(v => !valid(v) ? null : currentMetric === 'pct' ? (base ? (v-base)/base*100 : null) : v)};
       });
-
-      const ctx = document.getElementById('comparisonChart').getContext('2d');
-      if (chartInstance) {
-        chartInstance.destroy();
+      for(const item of series){
+        const el=document.createElement('span');el.className='trend-legend-item';
+        const swatch=document.createElement('span');swatch.className='trend-legend-swatch';swatch.style.borderColor=item.stock.color;
+        el.append(swatch,document.createTextNode(item.stock.name+' ('+item.stock.ticker+')'));legend.append(el);
       }
-
-      chartInstance = new Chart(ctx, {
-        type: 'line',
-        data: { labels, datasets },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          interaction: {
-            mode: 'index',
-            intersect: false,
-          },
-          plugins: {
-            legend: {
-              position: 'top',
-              align: 'start',
-              labels: {
-                usePointStyle: true,
-                pointStyle: 'circle',
-                boxWidth: 8,
-                boxHeight: 8,
-                padding: 14,
-                font: { size: 12, family: '"Inter", "Noto Sans SC", sans-serif' },
-                color: '#334155',
-              },
-            },
-            tooltip: {
-              backgroundColor: 'rgba(15, 23, 42, 0.94)',
-              titleFont: { size: 13, weight: '600' },
-              bodyFont: { size: 12 },
-              padding: 12,
-              cornerRadius: 10,
-              boxPadding: 5,
-              callbacks: {
-                label: (context) => {
-                  const ds = context.dataset;
-                  const idx = context.dataIndex;
-                  const raw = ds.rawPrices[idx];
-                  if (raw === null || raw === undefined) {
-                    return ` ${ds.label}: 暂无数据`;
-                  }
-                  const pct = ds.firstValid ? (((raw - ds.firstValid) / ds.firstValid) * 100) : null;
-                  const pctStr = pct !== null ? `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%` : '—';
-                  const priceStr = formatPrice(raw, ds.currency);
-                  return currentMetric === 'pct'
-                    ? ` ${ds.label}: ${pctStr} (原价 ${priceStr})`
-                    : ` ${ds.label}: ${priceStr} (累计 ${pctStr})`;
-                }
-              }
-            }
-          },
-          scales: {
-            x: {
-              grid: { display: false },
-              ticks: {
-                color: '#64748b',
-                font: { size: 12 },
-              }
-            },
-            y: {
-              grid: {
-                color: (ctx) => (currentMetric === 'pct' && ctx.tick.value === 0 ? '#94a3b8' : '#e2e8f0'),
-                lineWidth: (ctx) => (currentMetric === 'pct' && ctx.tick.value === 0 ? 1.5 : 1),
-              },
-              ticks: {
-                color: '#64748b',
-                font: { size: 12 },
-                callback: (value) => currentMetric === 'pct' ? `${value > 0 ? '+' : ''}${value}%` : value,
-              }
-            }
-          }
-        }
+      const values=series.flatMap(x=>x.data).filter(valid);
+      if(!series.length || !values.length){
+        empty.textContent=series.length?'正在等待有效行情；如长时间未显示，请检查下方数据状态。':'未选择标的，请在上方勾选股票。';
+        empty.hidden=false;svg.onpointermove=null;svg.onpointerdown=null;svg.onkeydown=null;svg.onpointerleave=null;return;
+      }
+      empty.hidden=true;
+      const width=Math.max(240, Math.round(plot.getBoundingClientRect().width));
+      const height=Math.max(270, Math.round(plot.getBoundingClientRect().height));
+      svg.setAttribute('viewBox','0 0 '+width+' '+height);
+      svg.setAttribute('aria-label',(currentPeriod==='annual'?'年度':'月度')+'趋势图，'+(currentMetric==='pct'?'累计涨跌幅':'原始收盘价')+'，'+series.length+'只标的；使用左右方向键查看数据');
+      const ns='http://www.w3.org/2000/svg';
+      const node=(tag, attrs={}, value=null,parent=svg)=>{
+        const n=document.createElementNS(ns,tag);
+        for(const [k,v] of Object.entries(attrs)) n.setAttribute(k,String(v));
+        if(value!==null)n.textContent=value;
+        parent.append(n);return n;
+      };
+      let min=Math.min(...values),max=Math.max(...values);
+      if(currentMetric==='pct'){min=Math.min(0,min);max=Math.max(0,max);}
+      if(min===max){let pad=Math.max(Math.abs(min)*.05,1);min-=pad;max+=pad;}
+      const approx=(max-min)/6;
+      const p=10**Math.floor(Math.log10(approx));
+      const step=[1,2,2.5,5,10].map(x=>x*p).find(x=>x>=approx)||10*p;
+      const lo=Math.floor(min/step)*step, hi=Math.ceil(max/step)*step;
+      const padL=width<420?54:76,padR=15,padT=18,padB=35;
+      const w=width-padL-padR,h=height-padT-padB;
+      const X=i=>padL+w*(labels.length===1?.5:i/Math.max(1,labels.length-1));
+      const Y=v=>padT+(hi-v)/(hi-lo)*h;
+      let tickCount=Math.round((hi-lo)/step);
+      for(let i=0;i<=tickCount;i++){
+        const v=lo+i*step,y=Y(v),zero=Math.abs(v)<step/1e5;
+        node('line',{x1:padL,y1:y,x2:width-padR,y2:y,stroke:zero&&currentMetric==='pct'?'#94a3b8':'#e2e8f0','stroke-width':zero&&currentMetric==='pct'?1.5:1});
+        node('text',{x:padL-7,y:y+4,'text-anchor':'end','font-size':width<420?10:12,fill:'#64748b'},fmt(zero?0:v));
+      }
+      labels.forEach((l,i)=>{
+        if(width<500 && labels.length>8 && i%2!==0 && i!==labels.length-1)return;
+        node('text',{x:X(i),y:height-11,'text-anchor':'middle','font-size':width<420?10:12,fill:'#64748b'},l);
       });
+      node('line',{x1:padL,y1:padT,x2:padL,y2:height-padB,stroke:'#e2e8f0'});
+      const lineGroup=node('g',{'data-role':'trend-lines'});
+      for(const item of series){
+        let d='',prev=false;
+        item.data.forEach((v,i)=>{if(!valid(v)){prev=false;return;}d+=(prev?' L ':' M ')+X(i).toFixed(2)+' '+Y(v).toFixed(2);prev=true;});
+        if(!d)continue;
+        node('path',{d,fill:'none',stroke:item.stock.color,'stroke-width':2.5,'stroke-linecap':'round','stroke-linejoin':'round','data-ticker':item.stock.ticker},null,lineGroup);
+        item.data.forEach((v,i)=>{
+          if(!valid(v))return;
+          const point=node('circle',{cx:X(i),cy:Y(v),r:3,fill:'white',stroke:item.stock.color,'stroke-width':1.8,'data-ticker':item.stock.ticker,'data-index':i},null,lineGroup);
+          node('title',{},item.stock.name+' '+labels[i]+' '+fmt(v)+' · '+formatPrice(item.raw[i],item.stock.currency),point);
+        });
+      }
+      const guide=node('line',{x1:0,x2:0,y1:padT,y2:height-padB,stroke:'#94a3b8','stroke-dasharray':'4 4',visibility:'hidden','pointer-events':'none'});
+      function show(i){
+        chartHoverIndex=Math.max(0,Math.min(labels.length-1,i));
+        const x=X(chartHoverIndex);
+        guide.setAttribute('x1',x);guide.setAttribute('x2',x);guide.setAttribute('visibility','visible');
+        tooltip.replaceChildren();
+        const heading=document.createElement('div');heading.className='trend-tooltip-title';heading.textContent=labels[chartHoverIndex];tooltip.append(heading);
+        for(const item of series){
+          const row=document.createElement('div');row.className='trend-tooltip-row';
+          const dot=document.createElement('span');dot.className='trend-tooltip-dot';dot.style.backgroundColor=item.stock.color;
+          const name=document.createElement('span');name.className='trend-tooltip-name';name.textContent=item.stock.name;
+          const value=document.createElement('span');value.className='trend-tooltip-value';
+          const raw=item.raw[chartHoverIndex],v=item.data[chartHoverIndex];
+          value.textContent=valid(v)?(currentMetric==='pct'?fmt(v)+' · '+formatPrice(raw,item.stock.currency):formatPrice(raw,item.stock.currency)):'暂无数据';
+          row.append(dot,name,value);tooltip.append(row);
+        }
+        tooltip.hidden=false;
+        const tw=tooltip.offsetWidth;
+        tooltip.style.left=Math.max(0,Math.min(width-tw-4,x+12+tw>width?x-tw-12:x+12))+'px';
+      }
+      const pointAt=e=>{const rect=svg.getBoundingClientRect();const px=(e.clientX-rect.left)*width/rect.width;return Math.round((px-padL)/w*(labels.length-1));};
+      svg.onpointermove=e=>{if(e.pointerType!=='touch') show(pointAt(e));};
+      svg.onpointerdown=e=>show(pointAt(e));
+      svg.onpointerleave=()=>{tooltip.hidden=true;guide.setAttribute('visibility','hidden');};
+      svg.onkeydown=e=>{
+        if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();show(chartHoverIndex<0?0:chartHoverIndex+(e.key==='ArrowRight'?1:-1));}
+        if(e.key==='Escape'){tooltip.hidden=true;guide.setAttribute('visibility','hidden');}
+      };
     }
 
     // =========================================================================
@@ -991,8 +974,8 @@
     function updateAll() {
       renderStockPills();
       renderControls();
-      renderChart();
       renderTable();
+      renderChart();
     }
 
     function initEvents() {
@@ -1095,6 +1078,8 @@
       initEvents();
       updateAll();
       loadPrices();
+      let resizeTimer;
+      window.addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(renderChart,100);});
     });
   </script>
 </body>
