@@ -20,10 +20,27 @@ def download(ticker,start):
         frame=yf.Ticker(ticker).history(start=str(start),end=str(end+timedelta(days=1)),interval='1d',auto_adjust=False,actions=False,timeout=12,raise_errors=True)
         vals={str(i.date()):round(float(v),6) for i,v in frame['Close'].items() if i.date()<=end and math.isfinite(float(v)) and float(v)>0}
         if not vals: raise ValueError('empty response')
-        return ticker, vals, None
+        # Keep the existing Close archive unchanged; derive annual intraday extrema from the same OHLC download.
+        ranges={}
+        for i,row in frame.iterrows():
+            day=str(i.date())
+            if day not in vals: continue
+            y=day[:4]
+            item=ranges.setdefault(y,{'high':None,'low':None,'highDate':None,'lowDate':None,'count':0,'expectedCount':0})
+            item['expectedCount']+=1
+            try: high,low=float(row['High']),float(row['Low'])
+            except (KeyError,TypeError,ValueError): continue
+            if not (math.isfinite(high) and math.isfinite(low) and high>=vals[day]-0.000001 and low<=vals[day]+0.000001 and high>=low>0): continue
+            high,low=round(high,6),round(low,6)
+            item['count']+=1
+            if item['high'] is None or high>item['high']:
+                item['high'],item['highDate']=high,day
+            if item['low'] is None or low<item['low']:
+                item['low'],item['lowDate']=low,day
+        return ticker, vals, ranges, None
     except Exception as e:
         print(f'{ticker}: {type(e).__name__}',flush=True)
-        return ticker, {}, 'fetch failed'
+        return ticker, {}, {}, 'fetch failed'
 def refresh():
     global cached_at,cache
     now=datetime.now(TZ)
@@ -35,10 +52,11 @@ def refresh():
         start=date(now.year-5,1,1)
         with ThreadPoolExecutor(max_workers=5) as pool:
             results=list(pool.map(lambda t:download(t,start),TICKERS))
-        for t,values,error in results:
+        for t,values,ranges,error in results:
             if error:
                 values=cache.get(t,{}).get('values',{})
-            cache[t]={'values':values,'error':error}
+                ranges=cache.get(t,{}).get('ranges',{})
+            cache[t]={'values':values,'ranges':ranges,'error':error}
         cached_at=datetime.now(TZ)
         return cache,cached_at
 @app.get('/')
@@ -55,7 +73,13 @@ def snapshot():
         years={};months={}
         for d,v in sorted(vals.items()):
             years[d[:4]]=v;months[d[:7]]=v
-        result[t]={'annual':[years.get(str(y)) for y in range(year-4,year+1)],'monthly':[months.get(f'{year}-{m:02d}') for m in range(1,13)],'latestDate':max(vals,default=None),'latestPrice':vals.get(max(vals,default='')),'count':len(vals),'error':item['error']}
+        latest=max(vals,default=None)
+        range_data=item.get('ranges',{}).get(str(year))
+        ytd=None
+        if range_data and latest and latest[:4]==str(year) and range_data['high'] is not None and range_data['low'] is not None:
+            high,low,close=range_data['high'],range_data['low'],vals[latest]
+            ytd={**range_data,'latestClose':close,'latestDate':latest,'spreadPct':(high/low-1)*100,'fromHighPct':(close/high-1)*100,'fromLowPct':(close/low-1)*100,'complete':range_data['count']==range_data['expectedCount'] and low<=close<=high}
+        result[t]={'ytdRange':ytd,'annual':[years.get(str(y)) for y in range(year-4,year+1)],'monthly':[months.get(f'{year}-{m:02d}') for m in range(1,13)],'latestDate':max(vals,default=None),'latestPrice':vals.get(max(vals,default='')),'count':len(vals),'error':item['error']}
     return jsonify(year=year,source='Yahoo Finance via yfinance; Close, split adjusted, excluding dividends',fetchedAt=at.strftime('%Y-%m-%d %H:%M:%S'),stocks=result,available=sum(bool(s['latestDate']) and not s['error'] for s in result.values()),errors=[t for t,s in result.items() if s['error']])
 @app.get('/history.csv')
 def history():
