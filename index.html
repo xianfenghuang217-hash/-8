@@ -173,7 +173,7 @@
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
         <div>
           <h2 id="chartTitle" class="text-base font-bold text-slate-900">累计涨跌幅横向对比（以首个有效收盘为 0% 基准）</h2>
-          <p id="chartSubtitle" class="text-xs text-slate-500 mt-0.5">鼠标悬停查看各标的在对应周期的具体收盘价与涨跌幅；港A股 9–10 月缺口数据以虚线平滑跨过。</p>
+          <p id="chartSubtitle" class="text-xs text-slate-500 mt-0.5">鼠标悬停查看各标的在对应周期的具体收盘价与涨跌幅；缺失数据不连线。</p>
         </div>
         <div id="chartWarningBadge" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
           <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -827,7 +827,7 @@
                     ${stock.name}
                     ${stock.isDemo ? '<span class="text-[10px] font-normal px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">未取到</span>' : '<span class="text-[10px] font-normal px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">行情</span>'}
                   </div>
-                  <div class="text-[11px] text-slate-400">${stock.ticker} · ${stock.currency}</div>
+                  <div class="text-[11px] text-slate-400">${stock.ticker} · ${stock.currency}${stock.latestDate ? " · "+stock.latestDate : ""}</div>
                 </div>
               </div>
             </td>
@@ -1080,7 +1080,7 @@
         ANNUAL_LABELS=Array.from({length:5},(_,i)=>String(displayYear-4+i));
         onlineStocks=DEFAULT_STOCKS.map(s=>{
           const p=d.stocks[s.ticker];
-          return {...s,annual:p?.annual||Array(5).fill(null),monthly:p?.monthly||Array(12).fill(null),isDemo:!p?.latestDate||Boolean(p?.error)};
+          return {...s,latestDate:p?.latestDate||null,annual:p?.annual||Array(5).fill(null),monthly:p?.monthly||Array(12).fill(null),isDemo:!p?.latestDate||Boolean(p?.error)};
         });
         stocks=JSON.parse(JSON.stringify(onlineStocks));
         document.getElementById('dataStatus').textContent='成功取得 '+d.available+'/13 只；'+(d.errors.length?'缺失/过期：'+d.errors.join('、'):'所有标的均返回历史行情')+'。各市场日期可能不同。';
