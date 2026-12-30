@@ -115,7 +115,7 @@
       <div id="auditStatus">正在核验，尚未确认</div>
       <strong id="manualWarning" style="color:#a13a08"></strong>
       <details><summary style="cursor:pointer">逐只核验详情与行情更新时间</summary><div id="auditRows"></div></details>
-      <small>各市场本币，按拆股调整，不计现金股息。五个自然年含本年截至最新收盘，年、月累计从展示期前一年末起算。单期对比上期末。仅核验收盘价，日内高低价未独立核实。</small>
+      <small>各市场本币，按拆股调整，不计现金股息。五个自然年含本年截至最新收盘，逐年涨跌幅对比上年末，本年显示年初至今。累计涨跌幅从展示期前一年末起算。仅核验收盘价，日内高低价未独立核实。</small>
     </section>
 
   <!-- 顶部导航栏 -->
@@ -201,7 +201,7 @@
     <!-- 2. 周期与口径控制栏 + 摘要指标 -->
     <section class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
       <!-- 双周期切换 -->
-      <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm inline-flex items-center gap-1 self-start">
+      <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm inline-flex flex-wrap items-center gap-1 self-start">
         <button id="periodAnnualBtn" type="button" class="px-4 py-2 rounded-xl text-sm font-medium transition cursor-pointer">
           年度对比 (5年: 2022–2026)
         </button>
@@ -211,7 +211,8 @@
       </div>
 
       <!-- 双口径切换 -->
-      <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm inline-flex items-center gap-1 self-start lg:self-auto">
+      <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm inline-flex flex-wrap items-center gap-1 self-start lg:self-auto">
+        <button id="annualChangeBtn" type="button">逐年涨跌幅</button>
         <button id="metricPctBtn" type="button" class="px-4 py-2 rounded-xl text-sm font-medium transition cursor-pointer">
           累计涨跌幅 (%) · 归一化
         </button>
@@ -546,7 +547,18 @@
     let onlineStocks = JSON.parse(JSON.stringify(DEFAULT_STOCKS));
     let stocks = JSON.parse(JSON.stringify(onlineStocks));
     let selectedTickers = new Set(['IVV', 'QQQ', 'MSFT', 'BRK-B', 'NVDA']);
-    let currentPeriod = 'monthly'; // 默认展示月度对比（更能直观体现2026港A股真实月度数据）
+    let currentPeriod = 'annual';
+    let annualCumulative = false;
+    function yearlyMode() {
+      return currentPeriod === 'annual' && currentMetric === 'pct' && !annualCumulative;
+    }
+    function cumulativeLabel() {
+      return '较' + (displayYear - (currentPeriod === 'annual' ? 5 : 1)) + '年末累计涨跌幅';
+    }
+    function periodChange(series,i,base) {
+      const prev=i ? series[i-1] : base;
+      return prev>0 && Number.isFinite(series[i]) ? (series[i]-prev)/prev*100 : null;
+    }
     let currentMetric = 'pct';     // 'pct' (累计涨跌幅%) | 'raw' (原始收盘价)
     let chartHoverIndex = -1;
 
@@ -674,7 +686,12 @@
       const mRaw = document.getElementById('metricRawBtn');
       const mActiveCls = 'bg-blue-600 text-white shadow-xs';
 
-      mPct.className = `px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer ${currentMetric === 'pct' ? mActiveCls : inactiveCls}`;
+      const yearly=document.getElementById('annualChangeBtn');
+      yearly.hidden=currentPeriod!=='annual';
+      yearly.className='px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer '+(yearlyMode()?mActiveCls:inactiveCls);
+      mPct.textContent=cumulativeLabel();
+      mRaw.textContent='原始收盘价';
+      mPct.className = `px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer ${currentMetric === 'pct' && !yearlyMode() ? mActiveCls : inactiveCls}`;
       mRaw.className = `px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer ${currentMetric === 'raw' ? mActiveCls : inactiveCls}`;
 
       // 更新标题与提示
@@ -684,11 +701,11 @@
       document.getElementById('modalPeriodAnnualBtn').textContent = '5年年度 ('+years+')';
       document.getElementById('modalPeriodMonthlyBtn').textContent = '12个月 ('+displayYear+')';
       const periodText = currentPeriod === 'annual' ? '5年年度收盘价 ('+years+')' : displayYear+'年 12个月收盘价';
-      document.getElementById('tableTitle').textContent = `横向对比明细表（${periodText}）`;
-
+      const modeTitle=yearlyMode()?'逐年涨跌幅':cumulativeLabel();
+      document.getElementById('tableTitle').textContent=currentMetric==='raw'?'收盘价与单期涨跌幅':modeTitle+'与收盘价';
       const warnBadge = document.getElementById('chartWarningBadge');
       if (currentMetric === 'pct') {
-        document.getElementById('chartTitle').textContent = `${periodText} · 累计涨跌幅横向对比（展示期之前的年末收盘为基准）`;
+        document.getElementById('chartTitle').textContent=yearlyMode()?'逐年涨跌幅 · 各年对比上年末（'+displayYear+' 年为年初至今）':modeTitle;
         warnBadge.classList.add('hidden');
       } else {
         document.getElementById('chartTitle').textContent = `${periodText} · 原始收盘价对比（各币种原价）`;
@@ -715,7 +732,7 @@
       const series = stocks.filter(s => selectedTickers.has(s.ticker)).map(stock => {
         const raw = getSeries(stock);
         const base = basePrice(stock);
-        return {stock, raw, base, data:raw.map(v => !valid(v) ? null : currentMetric === 'pct' ? (base ? (v-base)/base*100 : null) : v)};
+        return {stock, raw, base, data:raw.map((v,i) => !valid(v) ? null : yearlyMode() ? periodChange(raw,i,base) : currentMetric === 'pct' ? (base ? (v-base)/base*100 : null) : v)};
       });
       for(const item of series){
         const el=document.createElement('span');el.className='trend-legend-item';
@@ -731,7 +748,7 @@
       const width=Math.max(240, Math.round(plot.getBoundingClientRect().width));
       const height=Math.max(270, Math.round(plot.getBoundingClientRect().height));
       svg.setAttribute('viewBox','0 0 '+width+' '+height);
-      svg.setAttribute('aria-label',(currentPeriod==='annual'?'年度':'月度')+'趋势图，'+(currentMetric==='pct'?'累计涨跌幅':'原始收盘价')+'，'+series.length+'只标的；使用左右方向键查看数据');
+      svg.setAttribute('aria-label',(currentPeriod==='annual'?'年度':'月度')+'趋势图，'+(yearlyMode()?'逐年涨跌幅':currentMetric==='pct'?'累计涨跌幅':'原始收盘价')+'，'+series.length+'只标的；使用左右方向键查看数据');
       const ns='http://www.w3.org/2000/svg';
       const node=(tag, attrs={}, value=null,parent=svg)=>{
         const n=document.createElementNS(ns,tag);
@@ -816,10 +833,10 @@
       let headHtml = `<tr>
         <th class="sticky left-0 z-10 bg-slate-50 px-4 py-3 text-left font-semibold text-slate-700 sticky-col-shadow min-w-[160px]">标的 / 代码</th>`;
       labels.forEach(l => {
-        headHtml += `<th class="px-3 py-3 text-right font-semibold text-slate-600 min-w-[84px]">${l}</th>`;
+        headHtml += `<th class="px-3 py-3 text-right font-semibold text-slate-600 min-w-[84px]">${l}${currentPeriod==="annual" && l===String(displayYear)?"（年初至今）":""}</th>`;
       });
       headHtml += `
-        <th class="px-3 py-3 text-right font-semibold text-slate-700 bg-slate-100/70 min-w-[96px]">区间涨跌幅</th>
+        <th class="px-3 py-3 text-right font-semibold text-slate-700 bg-slate-100/70 min-w-[96px]">${cumulativeLabel()}</th>
         <th class="px-3 py-3 text-right font-semibold text-slate-700 bg-slate-100/70 min-w-[90px]">区间最高</th>
         <th class="px-3 py-3 text-right font-semibold text-slate-700 bg-slate-100/70 min-w-[90px]">区间最低</th>
       </tr>`;
@@ -850,7 +867,7 @@
           }
           const prevValid = i ? series[i-1] : firstValid;
           const momPct = (prevValid && prevValid !== 0) ? ((v - prevValid) / prevValid) * 100 : null;
-          const cumPct = (firstValid && firstValid !== 0) ? ((v - firstValid) / firstValid) * 100 : null;
+          const cumPct = yearlyMode() ? periodChange(series,i,firstValid) : (firstValid && firstValid !== 0) ? ((v - firstValid) / firstValid) * 100 : null;
 
           if (currentMetric === 'pct') {
             cellsHtml += `
@@ -1012,7 +1029,7 @@
         return;
       }
       const labels = getLabels();
-      const header = ['标的', '代码', '币种', ...labels, '区间涨跌幅(%)', '区间最高', '区间最低'];
+      const header = ['标的', '代码', '币种', ...labels, ...(currentPeriod==='annual' ? labels.map(y=>y+(y===String(displayYear)?'年初至今':'年度')+'涨跌幅(%)') : []), cumulativeLabel()+'(%)', '区间最高', '区间最低'];
       const rows = selectedStocks.map(stock => {
         const series = getSeries(stock);
         const valid = series.filter(v => v !== null && v !== undefined && !Number.isNaN(v));
@@ -1026,6 +1043,7 @@
           stock.ticker,
           stock.currency,
           ...series.map(v => (v === null || v === undefined ? '' : v)),
+          ...(currentPeriod==='annual' ? series.map((_,i)=>periodChange(series,i,first)?.toFixed(2) ?? '') : []),
           pct,
           max,
           min
@@ -1137,12 +1155,19 @@
         updateAll();
       });
       document.getElementById('periodMonthlyBtn').addEventListener('click', () => {
+        annualCumulative=false;
         currentPeriod = 'monthly';
         updateAll();
       });
 
       // 口径切换
+      document.getElementById('annualChangeBtn').addEventListener('click', () => {
+        annualCumulative=false;
+        currentMetric='pct';
+        updateAll();
+      });
       document.getElementById('metricPctBtn').addEventListener('click', () => {
+        annualCumulative=currentPeriod==='annual';
         currentMetric = 'pct';
         updateAll();
       });
