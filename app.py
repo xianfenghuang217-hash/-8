@@ -80,6 +80,8 @@ def snapshot():
             high,low,close=range_data['high'],range_data['low'],vals[latest]
             ytd={**range_data,'latestClose':close,'latestDate':latest,'spreadPct':(high/low-1)*100,'fromHighPct':(close/high-1)*100,'fromLowPct':(close/low-1)*100,'complete':range_data['count']==range_data['expectedCount'] and low<=close<=high}
         result[t]={'ytdRange':ytd,'annual':[years.get(str(y)) for y in range(year-4,year+1)],'monthly':[months.get(f'{year}-{m:02d}') for m in range(1,13)],'latestDate':max(vals,default=None),'latestPrice':vals.get(max(vals,default='')),'count':len(vals),'error':item['error']}
+        # Include the preceding year for early January windows and YTD returns.
+        result[t]['daily'] = sorted((d, v) for d, v in vals.items() if d >= f'{year-1}-01-01')
     return jsonify(year=year,source='Yahoo Finance via yfinance; Close, split adjusted, excluding dividends',fetchedAt=at.strftime('%Y-%m-%d %H:%M:%S'),stocks=result,available=sum(bool(s['latestDate']) and not s['error'] for s in result.values()),errors=[t for t,s in result.items() if s['error']])
 @app.get('/history.csv')
 def history():

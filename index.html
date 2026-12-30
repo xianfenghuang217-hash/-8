@@ -293,6 +293,28 @@
       </div>
     </section>
 
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="p-4 sm:p-6">
+        <div class="flex flex-wrap items-center gap-3">
+          <h2 class="font-bold text-slate-900 mr-auto">每日收盘价明细</h2>
+          <select id="dailyPeriod" aria-label="交易日范围" class="border rounded-lg p-2 text-sm">
+            <option value="30">近 30 个交易日</option>
+            <option value="60">近 60 个交易日</option>
+            <option value="90">近 90 个交易日</option>
+            <option value="ytd">年初至今</option>
+          </select>
+          <select id="dailyStock" aria-label="筛选股票或 ETF" class="border rounded-lg p-2 text-sm max-w-full">
+            <option value="">全部股票及 ETF</option>
+          </select>
+          <button id="dailyExport" disabled class="rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm py-2 px-4">导出明细 CSV</button>
+        </div>
+        <p id="dailyInfo" role="status" class="text-xs text-slate-600 mt-3">正在读取行情…</p>
+        <p class="text-xs text-slate-500 mt-1">按市场当地日期合并，休市或缺失显示 —。涨跌幅相对该标的上一次有效收盘价计算。左右滑动查看更多。</p>
+      </div>
+      <div class="overflow-auto custom-scrollbar" style="max-height:560px">
+        <table id="dailyTable" aria-label="每日收盘价及涨跌幅" class="w-full text-right whitespace-nowrap text-sm tabular-nums"></table>
+      </div>
+    </section>
   </main>
 
   <!-- 页脚 -->
@@ -1162,6 +1184,69 @@
       });
     }
 
+    function initDaily(snapshot) {
+      const period = document.getElementById('dailyPeriod');
+      const filter = document.getElementById('dailyStock');
+      const download = document.getElementById('dailyExport');
+      const info = document.getElementById('dailyInfo');
+      const table = document.getElementById('dailyTable');
+      const series = DEFAULT_STOCKS.map(stock => {
+        const {ticker, name} = stock;
+        filter.add(new Option(`${ticker} · ${name}`, ticker));
+        const points = new Map();
+        let previous = null;
+        // Compute before slicing so the oldest displayed day has a baseline.
+        for (const [date, close] of snapshot.stocks[ticker]?.daily || []) {
+          if (!Number.isFinite(close) || close <= 0) continue;
+          points.set(date, {close, change: previous === null ? null : (close / previous - 1) * 100});
+          previous = close;
+        }
+        return {...stock, points};
+      });
+
+      function renderDaily() {
+        const selected = series.filter(s => !filter.value || filter.value === s.ticker);
+        const dates = [...new Set(selected.flatMap(s => [...s.points.keys()]))].sort().reverse();
+        const days = period.value === 'ytd'
+          ? dates.filter(d => d.startsWith(snapshot.year + '-'))
+          : dates.slice(0, Number(period.value));
+        const stale = snapshot.errors.length ? ' · 缺失或缓存过期：' + snapshot.errors.join('、') : '';
+        info.textContent = `Yahoo Finance（yfinance）· 拆股调整，不含股息 · 更新于 ${snapshot.fetchedAt}（北京时间） · ${days.length ? days.length + ' 个交易日' : '暂无数据'}${stale}`;
+        const csv = [['交易日期', ...selected.flatMap(s => [
+          s.ticker + ' 收盘价 (' + s.currency + ')', s.ticker + ' 涨跌幅'
+        ])]];
+        const headers = selected.map(s => `<th scope="col" class="px-4 py-3">${s.ticker} · ${s.currency}<div class="font-normal text-slate-500">${s.name}</div></th>`);
+        const rows = days.map(date => {
+          const row = [date];
+          const cells = selected.map(s => {
+            const point = s.points.get(date);
+            if (!point) {
+              row.push('', '');
+              return '<td class="px-4 text-slate-400">—</td>';
+            }
+            const {close, change} = point;
+            row.push(close.toFixed(2), change === null ? '' : change.toFixed(2) + '%');
+            return `<td class="px-4 py-2">${formatPrice(close, s.currency)}<div class="text-xs ${pctColorClass(change)}">${formatPct(change)}</div></td>`;
+          });
+          csv.push(row);
+          return `<tr class="border-t border-slate-100 hover:bg-blue-50"><th scope="row" class="sticky left-0 bg-white px-3 text-xs text-slate-600">${date}</th>${cells.join('')}</tr>`;
+        });
+        table.innerHTML = `<thead class="sticky top-0 z-10 bg-slate-50 text-xs text-slate-700"><tr><th class="sticky left-0 bg-slate-50 px-3">交易日期</th>${headers.join('')}</tr></thead><tbody>${rows.join('')}</tbody>`;
+        table.parentElement.scrollTo(0, 0);
+        download.disabled = !days.length;
+        download.onclick = () => {
+          const blob = new Blob(['\uFEFF', csv.map(row => row.join(',')).join('\r\n')], {type:'text/csv;charset=utf-8'});
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(blob);
+          link.download = `daily-${filter.value || 'all'}-${period.value}-${days[0]}.csv`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        };
+      }
+      period.onchange = filter.onchange = renderDaily;
+      renderDaily();
+    }
+
     async function loadPrices() {
       try {
         const res=await fetch('/api/snapshot',{cache:'no-store'});
@@ -1177,7 +1262,9 @@
         document.getElementById('dataStatus').textContent='成功取得 '+d.available+'/13 只；'+(d.errors.length?'缺失/过期：'+d.errors.join('、'):'所有标的均返回历史行情')+'。各市场日期可能不同。';
         document.getElementById('dataFooter').textContent='行情抓取 '+d.fetchedAt+'（北京时间）';
         updateAll();
+        initDaily(d);
       } catch(e) {
+        document.getElementById('dailyInfo').textContent='行情暂不可用，请刷新重试。';
         document.getElementById('dataStatus').textContent='在线行情暂不可用，请稍后刷新。不会展示演示价格。';
         document.getElementById('dataFooter').textContent='行情加载失败';
       }
