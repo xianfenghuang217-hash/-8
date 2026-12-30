@@ -129,7 +129,7 @@
         </div>
         <div>
           <h1 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">多股票年度 / 月度收盘价横向对比仪表盘</h1>
-          <p class="text-xs text-slate-500 mt-0.5">支持美股/ETF 与港A股多选对比 · 归一化涨跌幅消除币种差异 · <span class="text-up font-medium">红涨</span><span class="text-down font-medium">绿跌</span></p>
+          <p class="text-xs text-slate-500 mt-0.5">支持美股/ETF 与港A股多选对比 · 折线显示收盘价走势 · <span class="text-up font-medium">红涨</span><span class="text-down font-medium">绿跌</span></p>
         </div>
       </div>
 
@@ -226,7 +226,7 @@
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
         <div>
           <h2 id="chartTitle" class="text-base font-bold text-slate-900">逐年涨跌幅</h2>
-          <p id="chartSubtitle" class="text-xs text-slate-500 mt-0.5">悬停或轻触折线图查看各标的收盘价与涨跌幅；缺失数据不连线。</p>
+          <p id="chartSubtitle" class="text-xs text-slate-500 mt-0.5">悬停或轻触查看收盘价和涨跌幅。年度对比上年末，月度对比上月末。</p>
         </div>
         <div id="chartWarningBadge" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
           <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -551,7 +551,7 @@
       const prev=i ? series[i-1] : base;
       return prev>0 && Number.isFinite(series[i]) ? (series[i]-prev)/prev*100 : null;
     }
-    let currentMetric = 'pct';     // 'pct' (单期涨跌幅%) | 'raw' (原始收盘价)
+    let currentMetric = 'indexed';     // 'indexed' (相对股价) | 'raw' (原始收盘价)
     let chartHoverIndex = -1;
 
     // 弹窗内部状态
@@ -678,9 +678,9 @@
       const mRaw = document.getElementById('metricRawBtn');
       const mActiveCls = 'bg-blue-600 text-white shadow-xs';
 
-      mPct.textContent=currentPeriod==='annual'?'逐年涨跌幅':'逐月涨跌幅';
+      mPct.textContent='相对股价走势';
       mRaw.textContent='原始收盘价';
-      mPct.className = `px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer ${currentMetric === 'pct' ? mActiveCls : inactiveCls}`;
+      mPct.className = `px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer ${currentMetric === 'indexed' ? mActiveCls : inactiveCls}`;
       mRaw.className = `px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer ${currentMetric === 'raw' ? mActiveCls : inactiveCls}`;
 
       // 更新标题与提示
@@ -690,11 +690,11 @@
       document.getElementById('modalPeriodAnnualBtn').textContent = '5年年度 ('+years+')';
       document.getElementById('modalPeriodMonthlyBtn').textContent = '12个月 ('+displayYear+')';
       const periodText = currentPeriod === 'annual' ? '5年年度收盘价 ('+years+')' : displayYear+'年 12个月收盘价';
-      const modeTitle=mPct.textContent;
+      const modeTitle=currentPeriod==='annual'?'逐年涨跌幅':'逐月涨跌幅';
       document.getElementById('tableTitle').textContent=currentMetric==='raw'?'收盘价与单期涨跌幅':modeTitle+'与收盘价';
       const warnBadge = document.getElementById('chartWarningBadge');
-      if (currentMetric === 'pct') {
-        document.getElementById('chartTitle').textContent=modeTitle+(currentPeriod==='annual'?' · 对比上年末':' · 对比上月末');
+      if (currentMetric === 'indexed') {
+        document.getElementById('chartTitle').textContent=(currentPeriod==='annual'?'年度':'月度')+'收盘价走势 · 各标的首个有效收盘价设为 100';
         warnBadge.classList.add('hidden');
       } else {
         document.getElementById('chartTitle').textContent = `${periodText} · 原始收盘价对比（各币种原价）`;
@@ -716,12 +716,19 @@
       tooltip.hidden = true;
       chartHoverIndex = -1;
       const labels = getLabels();
-      const fmt = v => currentMetric === 'pct' ? (v>0?'+':'')+Number(v.toFixed(2))+'%' : Number(v.toFixed(2)).toLocaleString('en-US');
+      const fmt = v => Number(v.toFixed(2)).toLocaleString('en-US');
+      const pointLabel = (item,i) => {
+        const change=periodChange(item.raw,i,item.base);
+        return formatPrice(item.raw[i],item.stock.currency)+' · '+formatPct(change);
+      };
       const valid = v => typeof v === 'number' && Number.isFinite(v);
       const series = stocks.filter(s => selectedTickers.has(s.ticker)).map(stock => {
         const raw = getSeries(stock);
         const base = basePrice(stock);
-        return {stock, raw, base, data:currentMetric==='pct' ? raw.map((_,i)=>periodChange(raw,i,base)) : raw};
+        // One fixed scale per ticker keeps every segment aligned with price direction.
+        const anchor=raw.find(v=>valid(v) && v>0);
+        const data=currentMetric==='raw' ? raw : raw.map(v=>valid(v) && anchor ? v/anchor*100 : null);
+        return {stock, raw, base, data};
       });
       for(const item of series){
         const el=document.createElement('span');el.className='trend-legend-item';
@@ -737,7 +744,7 @@
       const width=Math.max(240, Math.round(plot.getBoundingClientRect().width));
       const height=Math.max(270, Math.round(plot.getBoundingClientRect().height));
       svg.setAttribute('viewBox','0 0 '+width+' '+height);
-      svg.setAttribute('aria-label',(currentPeriod==='annual'?'年度':'月度')+'趋势图，'+(currentMetric==='pct'?'单期涨跌幅':'原始收盘价')+'，'+series.length+'只标的；使用左右方向键查看数据');
+      svg.setAttribute('aria-label',(currentPeriod==='annual'?'年度':'月度')+'趋势图，'+(currentMetric==='indexed'?'相对股价走势':'原始收盘价')+'，'+series.length+'只标的；使用左右方向键查看数据');
       const ns='http://www.w3.org/2000/svg';
       const node=(tag, attrs={}, value=null,parent=svg)=>{
         const n=document.createElementNS(ns,tag);
@@ -746,7 +753,6 @@
         parent.append(n);return n;
       };
       let min=Math.min(...values),max=Math.max(...values);
-      if(currentMetric==='pct'){min=Math.min(0,min);max=Math.max(0,max);}
       if(min===max){let pad=Math.max(Math.abs(min)*.05,1);min-=pad;max+=pad;}
       const approx=(max-min)/6;
       const p=10**Math.floor(Math.log10(approx));
@@ -759,7 +765,7 @@
       let tickCount=Math.round((hi-lo)/step);
       for(let i=0;i<=tickCount;i++){
         const v=lo+i*step,y=Y(v),zero=Math.abs(v)<step/1e5;
-        node('line',{x1:padL,y1:y,x2:width-padR,y2:y,stroke:zero&&currentMetric==='pct'?'#94a3b8':'#e2e8f0','stroke-width':zero&&currentMetric==='pct'?1.5:1});
+        node('line',{x1:padL,y1:y,x2:width-padR,y2:y,stroke:zero&&currentMetric==='indexed'?'#94a3b8':'#e2e8f0','stroke-width':zero&&currentMetric==='indexed'?1.5:1});
         node('text',{x:padL-7,y:y+4,'text-anchor':'end','font-size':width<420?10:12,fill:'#64748b'},fmt(zero?0:v));
       }
       labels.forEach((l,i)=>{
@@ -776,7 +782,7 @@
         item.data.forEach((v,i)=>{
           if(!valid(v))return;
           const point=node('circle',{cx:X(i),cy:Y(v),r:3,fill:'white',stroke:item.stock.color,'stroke-width':1.8,'data-ticker':item.stock.ticker,'data-index':i},null,lineGroup);
-          node('title',{},item.stock.name+' '+labels[i]+' '+fmt(v)+' · '+formatPrice(item.raw[i],item.stock.currency),point);
+          node('title',{},item.stock.name+' '+labels[i]+' '+pointLabel(item,i),point);
         });
       }
       const guide=node('line',{x1:0,x2:0,y1:padT,y2:height-padB,stroke:'#94a3b8','stroke-dasharray':'4 4',visibility:'hidden','pointer-events':'none'});
@@ -791,8 +797,8 @@
           const dot=document.createElement('span');dot.className='trend-tooltip-dot';dot.style.backgroundColor=item.stock.color;
           const name=document.createElement('span');name.className='trend-tooltip-name';name.textContent=item.stock.name;
           const value=document.createElement('span');value.className='trend-tooltip-value';
-          const raw=item.raw[chartHoverIndex],v=item.data[chartHoverIndex];
-          value.textContent=valid(v)?(currentMetric==='pct'?fmt(v)+' · '+formatPrice(raw,item.stock.currency):formatPrice(raw,item.stock.currency)):'暂无数据';
+          const v=item.data[chartHoverIndex];
+          value.textContent=valid(v)?pointLabel(item,chartHoverIndex):'暂无数据';
           row.append(dot,name,value);tooltip.append(row);
         }
         tooltip.hidden=false;
@@ -853,7 +859,7 @@
           }
           const momPct=periodChange(series,i,firstValid);
 
-          if (currentMetric === 'pct') {
+          if (currentMetric === 'indexed') {
             cellsHtml += `
               <td class="px-3 py-3 text-right">
                 <div class="${pctColorClass(momPct)} text-xs">${formatPct(momPct)}</div>
@@ -1129,7 +1135,7 @@
 
       // 口径切换
       document.getElementById('metricPctBtn').addEventListener('click', () => {
-        currentMetric = 'pct';
+        currentMetric = 'indexed';
         updateAll();
       });
       document.getElementById('metricRawBtn').addEventListener('click', () => {
