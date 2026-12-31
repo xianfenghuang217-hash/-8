@@ -137,6 +137,7 @@
         <span id="selectedCountBadge" class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-100">
           已选 5 / 13 只
         </span>
+        <a id="turnoverLink" href="/turnover" target="_blank" rel="noopener" class="inline-flex items-center px-3 py-2 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 text-sm font-medium whitespace-nowrap">查看成交金额 ↗</a>
         <button
           id="openEditModalBtn"
           type="button"
@@ -174,12 +175,13 @@
         <summary class="cursor-pointer px-4 py-3 font-semibold text-sm text-slate-800">股票管理 · 添加 / 移除</summary>
         <div class="px-4 pb-4 space-y-3">
           <form id="watchAdd" class="flex flex-wrap items-end gap-2">
-            <label class="text-sm text-slate-700">市场<select id="watchMarket" class="block border border-slate-300 rounded-lg px-3 py-2 mt-1 bg-white"><option value="us">美股 / ETF</option><option value="hk">港股</option><option value="sh">A股 · 沪市</option><option value="sz">A股 · 深市</option></select></label>
-            <label class="text-sm text-slate-700 flex-1 min-w-[120px]">股票代码<input id="watchCode" required maxlength="12" placeholder="例如 AAPL" class="block w-full border border-slate-300 rounded-lg px-3 py-2 mt-1" autocomplete="off"></label>
-            <label class="text-sm text-slate-700 flex-1 min-w-[120px]">显示名称（选填）<input id="watchName" maxlength="28" placeholder="例如 苹果" class="block w-full border border-slate-300 rounded-lg px-3 py-2 mt-1" autocomplete="off"></label>
+            <label class="text-sm text-slate-700">市场<select id="watchMarket" class="block border border-slate-300 rounded-lg px-3 py-2 mt-1 bg-white"><option value="all" selected>全部市场</option><option value="us">美股 / ETF</option><option value="hk">港股</option><option value="sh">A股 · 沪市</option><option value="sz">A股 · 深市</option></select></label>
+            <label class="text-sm text-slate-700 flex-1 min-w-[120px]">公司名称或代码<input id="watchCode" required maxlength="60" placeholder="例如 百度、09888、AAPL" class="block w-full border border-slate-300 rounded-lg px-3 py-2 mt-1" autocomplete="off"></label>
+            <label class="text-sm text-slate-700 flex-1 min-w-[120px]">显示名称（选填）<input id="watchName" maxlength="48" placeholder="例如 苹果" class="block w-full border border-slate-300 rounded-lg px-3 py-2 mt-1" autocomplete="off"></label>
             <button id="watchAddBtn" type="submit" class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg px-4 py-2 text-sm font-semibold">添加股票</button>
           </form>
           <p id="watchStatus" role="status" class="text-sm text-slate-600">名单保存在本浏览器，移除仅停止追踪，保留已取得的历史记录。最多30只。</p>
+          <div id="watchCandidates" hidden class="rounded-xl border border-blue-100 bg-blue-50 p-3 space-y-2"></div>
           <div id="watchItems" class="grid gap-2 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"></div>
         </div>
       </details>
@@ -559,7 +561,7 @@
     const WATCH_KEY='stock-dashboard.watchlist.v1';
     const HISTORY_PREFIX='stock-dashboard.history.v1.';
     const SAFE_TICKER=/^(?:[A-Z]{1,6}(?:-[A-Z]{1,2})?|[0-9]{4,5}\.HK|[0-9]{6}\.(?:SS|SZ))$/;
-    const SAFE_NAME=/^[\p{L}\p{N} .·()（）_-]{1,28}$/u;
+    const SAFE_NAME=/^[\p{L}\p{N} .·()（）_+\/,，＆-]{1,48}$/u;
     const palette=['#2563eb','#7c3aed','#0891b2','#475569','#ea580c','#0284c7','#16a34a','#d97706','#ec4899','#0d9488','#f97316','#eab308'];
     function normalizeWatch(m,code,name) {
       let t=code.trim().toUpperCase();
@@ -603,21 +605,76 @@
       if(!r.ok)throw Error('行情接口暂不可用');
       return r.json();
     }
+    function cleanDisplayName(text,fallback){
+      const s=String(text||'').trim().replace(/&/g,'＆').replace(/[^\p{L}\p{N} .·()（）_+\/,，＆-]/gu,' ').replace(/\s+/g,' ').slice(0,48).trim();
+      return SAFE_NAME.test(s)?s:fallback;
+    }
+    async function lookupStocks(query,market){
+      const p=new URLSearchParams({query,market});
+      const r=await fetch('/api/lookup?'+p,{cache:'no-store'});
+      if(!r.ok)throw Error('证券搜索暂不可用，请稍后重试。');
+      return (await r.json()).results||[];
+    }
+    function showCandidates(results){
+      const box=document.getElementById('watchCandidates');box.replaceChildren();
+      box.hidden=false;
+      let heading=document.createElement('p');heading.className='text-sm font-medium text-slate-800';heading.textContent='请选择要添加的上市标的';box.append(heading);
+      for(const x of results){const btn=document.createElement('button');btn.type='button';btn.className='flex w-full items-center justify-between gap-3 rounded-lg bg-white border border-blue-100 p-2.5 text-left text-sm hover:bg-blue-100';btn.disabled=watchBusy||watchlist.length>=30;
+        let label=document.createElement('span');label.textContent=x.name+' · '+x.ticker;
+        const m=document.createElement('span');m.className='text-xs text-slate-500';m.textContent=({us:'美股',hk:'港股',sh:'沪市',sz:'深市'})[x.market]+' · '+x.source;btn.append(label,m);
+        btn.onclick=()=>addCandidate(x);box.append(btn);
+      }
+    }
+    function clearCandidates(){const box=document.getElementById('watchCandidates');box.replaceChildren();box.hidden=true;}
+    async function refreshUnnamedStocks(){
+      // Upgrade previously saved ticker-only labels, without changing custom names or the list.
+      const unnamed=watchlist.filter(s=>s.name===s.ticker);
+      for(const s of unnamed){
+        try{const market=s.ticker.endsWith('.HK')?'hk':s.ticker.endsWith('.SS')?'sh':s.ticker.endsWith('.SZ')?'sz':'us';
+          const matches=await lookupStocks(s.ticker,market);const hit=matches.find(x=>x.ticker===s.ticker);
+          if(!hit||hit.name===s.ticker)continue;
+          const name=cleanDisplayName(hit.name,s.ticker);
+          if(name===s.ticker)continue;
+          const next=watchlist.map(x=>x.ticker===s.ticker&&x.name===s.ticker?{...x,name}:x);
+          if(saveWatchlist(next)){watchlist=next;for(const items of [stocks,onlineStocks])for(const x of items)if(x.ticker===s.ticker&&x.name===s.ticker)x.name=name;updateAll();renderWatchManager();}
+        }catch(e){console.warn('Company name lookup unavailable',s.ticker)}
+      }
+    }
+    async function addCandidate(hit){
+      if(watchBusy||watchlist.length>=30)return;
+      const override=document.getElementById('watchName').value.trim();
+      let stock;
+      try{stock=normalizeWatch(hit.market,hit.ticker,override||cleanDisplayName(hit.name,hit.ticker));
+        if(watchlist.some(x=>x.ticker===stock.ticker)){
+          // If a previously added ticker had no name, enrich rather than duplicate it.
+          const next=watchlist.map(x=>x.ticker===stock.ticker&&x.name===x.ticker&&stock.name!==stock.ticker?{...x,name:stock.name}:x);
+          if(saveWatchlist(next)){watchlist=next;for(const items of [stocks,onlineStocks])for(const x of items)if(x.ticker===stock.ticker&&x.name===x.ticker)x.name=stock.name;}
+          selectedTickers.add(stock.ticker);lastTurnoverTicker=stock.ticker;updateAll();renderWatchManager();clearCandidates();watchMessage(stock.ticker+' 已在追踪名单中，已选中，无需重复添加。');return;
+        }
+      }catch(err){watchMessage(err.message,true);return}
+      watchBusy=true;renderWatchManager();clearCandidates();watchMessage('正在验证 '+stock.name+'（'+stock.ticker+'）的真实历史行情…');
+      try{const d=await getSnapshot([stock]);const p=d.stocks?.[stock.ticker];if(!p?.latestDate||p.error||!p.count)throw Error('暂时未取得有效历史行情，请检查代码或稍后重试。');
+        const next=[...watchlist,stock];if(!saveWatchlist(next))return;
+        watchlist=next;selectedTickers.add(stock.ticker);lastTurnoverTicker=stock.ticker;const saved=saveHistory(stock.ticker,p,stock);
+        document.getElementById('watchCode').value='';document.getElementById('watchName').value='';
+        watchMessage('已添加 '+stock.name+'（'+stock.ticker+'），'+(saved?'已保存历史数据。':'浏览器历史存储空间不足。')+(p.audit?.verified?' 收盘价核验通过。':' 部分收盘价尚未完全核实。')+(stock.name===stock.ticker?' 公司名称暂未核实，可填写显示名称。':''),!saved);
+        await loadPrices();
+      }catch(err){watchMessage(err.message||'添加失败，请稍后重试。',true)}finally{watchBusy=false;renderWatchManager()}
+    }
     function initWatchManager(){
       renderWatchManager();
       const market=document.getElementById('watchMarket'),code=document.getElementById('watchCode');
-      market.onchange=()=>{code.placeholder=market.value==='us'?'例如 AAPL':market.value==='hk'?'例如 0700':market.value==='sh'?'例如 600519':'例如 000001'};
+      market.onchange=()=>{code.placeholder=market.value==='all'?'例如 百度、09888、AAPL':market.value==='us'?'例如 Apple、AAPL':market.value==='hk'?'例如 百度、09888':'例如 贵州茅台、600519';clearCandidates()};
+      code.addEventListener('input',clearCandidates);
       document.getElementById('watchAdd').onsubmit=async(e)=>{
         e.preventDefault();if(watchBusy||watchlist.length>=30)return;
-        let stock;try{stock=normalizeWatch(market.value,code.value,document.getElementById('watchName').value);if(watchlist.some(x=>x.ticker===stock.ticker)){selectedTickers.add(stock.ticker);updateAll();watchMessage(stock.ticker+' 已在追踪名单中，已选中该股票，无需重复添加。');return;}}catch(err){watchMessage(err.message,true);return}
-        watchBusy=true;renderWatchManager();watchMessage('正在验证 '+stock.ticker+' 的真实历史行情…');
-        try{const d=await getSnapshot([stock]);const p=d.stocks?.[stock.ticker];if(!p?.latestDate||p.error||!p.count)throw Error('暂时未取得有效历史行情，请检查代码或稍后重试。');
-          const next=[...watchlist,stock];if(!saveWatchlist(next))return;
-          watchlist=next;selectedTickers.add(stock.ticker);const saved=saveHistory(stock.ticker,p,stock);
-          code.value='';document.getElementById('watchName').value='';
-          watchMessage('已添加 '+stock.ticker+'，'+(saved?'已保存历史数据。':'浏览器历史存储空间不足。')+(p.audit?.verified?' 收盘价核验通过。':' 部分收盘价尚未完全核实，详见上方。'),!saved);
-          await loadPrices();
-        }catch(err){watchMessage(err.message||'添加失败，请稍后重试。',true)}finally{watchBusy=false;renderWatchManager()}
+        clearCandidates();watchBusy=true;renderWatchManager();watchMessage('正在搜索公司名称及证券代码…');
+        let results;
+        try{results=await lookupStocks(code.value.trim(),market.value);if(!results.length)throw Error('没有找到匹配的股票，请调整名称、代码或市场。');}
+        catch(err){watchMessage(err.message,true);return}
+        finally{watchBusy=false;renderWatchManager()}
+        if(results.length===1){await addCandidate(results[0]);}
+        else {showCandidates(results);watchMessage('找到多个上市标的，请选择具体的公司和市场。')}
       };
     }
 
@@ -626,6 +683,7 @@
     let stocks = JSON.parse(JSON.stringify(onlineStocks));
     let selectedTickers = new Set(watchlist.filter(s=>['IVV','QQQ','MSFT','BRK-B','NVDA'].includes(s.ticker)).map(s=>s.ticker));
     if(!selectedTickers.size&&watchlist.length) selectedTickers.add(watchlist[0].ticker);
+    let lastTurnoverTicker=null;
     let currentPeriod = 'annual';
     function periodChange(series,i,base) {
       const prev=i ? series[i-1] : base;
@@ -726,6 +784,7 @@
             selectedTickers.delete(stock.ticker);
           } else {
             selectedTickers.add(stock.ticker);
+            lastTurnoverTicker=stock.ticker;
           }
           updateAll();
         });
@@ -1176,6 +1235,12 @@
     }
 
     function updateAll() {
+      const link=document.getElementById("turnoverLink");
+      const active=watchlist.filter(s=>selectedTickers.has(s.ticker)).map(s=>s.ticker);
+      const focus=active.includes(lastTurnoverTicker)?lastTurnoverTicker:active[0];
+      link.href="/turnover?"+new URLSearchParams({tickers:active.join(","),focus:focus||""}).toString();
+      link.setAttribute("aria-disabled",String(!active.length));
+      link.classList.toggle("opacity-50",!active.length);
       renderStockPills();
       renderControls();
       renderTable();
@@ -1184,6 +1249,7 @@
     }
 
     function initEvents() {
+      document.getElementById("turnoverLink").addEventListener("click",event=>{if(!selectedTickers.size){event.preventDefault();showToast("请先勾选股票");}});
       document.getElementById('yearRangeSort').addEventListener('change',renderYearRanges);
       // 快捷筛选按钮
       document.querySelectorAll('.preset-btn').forEach(btn => {
@@ -1367,7 +1433,7 @@
       initEvents();
       initWatchManager();
       updateAll();
-      loadPrices();
+      loadPrices().then(refreshUnnamedStocks);
       let resizeTimer;
       window.addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(renderChart,100);});
     });
