@@ -1,9 +1,9 @@
 from verify import audit, reconcile, safe_reference
-from flask import Flask, jsonify, Response, send_from_directory
+from flask import Flask, jsonify, Response, send_from_directory, request
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
-import csv, io, time, threading, math
+import csv, io, time, threading, math, re
 import yfinance as yf
 app=Flask(__name__)
 TICKERS=['IVV','QQQ','MSFT','BRK-B','GOOGL','META','NVDA','AMZN','9992.HK','0700.HK','9988.HK','3690.HK','600519.SS']
@@ -42,40 +42,62 @@ def download(ticker,start):
     except Exception as e:
         print(f'{ticker}: {type(e).__name__}',flush=True)
         return ticker, {}, {}, 'fetch failed'
-def refresh():
+MAX_TICKERS=30
+TICKER_RE=re.compile(r'^(?:[A-Z]{1,6}(?:-[A-Z]{1,2})?|[0-9]{4,5}\.HK|[0-9]{6}\.(?:SS|SZ))$')
+def requested_tickers():
+    raw=request.args.get('tickers')
+    if raw is None: return list(TICKERS)
+    if not raw: return []
+    parts=list(dict.fromkeys(raw.upper().split(',')))
+    if len(parts)>MAX_TICKERS or any(not TICKER_RE.fullmatch(t) for t in parts):
+        raise ValueError('无效股票代码或超过30只限制')
+    return parts
+
+def refresh(tickers=None):
     global cached_at,cache
+    tickers=list(TICKERS) if tickers is None else tickers
     now=datetime.now(TZ)
     with lock:
         # Daily refresh at first request after 11:00 Beijing, retry partial failures after 10 min.
         slot=(now-timedelta(hours=11)).date()
-        if cached_at and (cached_at-timedelta(hours=11)).date()==slot and (not any(v['error'] for v in cache.values()) or (now-cached_at).total_seconds()<600):
-            return cache,cached_at
-        start=date(now.year-5,1,1)
-        ends={t:cutoff(t) for t in TICKERS}
-        with ThreadPoolExecutor(max_workers=5) as pool, ThreadPoolExecutor(max_workers=5) as checks:
-            refs={t:checks.submit(safe_reference,t,start,ends[t]) for t in TICKERS}
-            results=list(pool.map(lambda t:download(t,start),TICKERS))
-        fresh={}
-        for t,values,ranges,error in results:
-            ref=refs[t].result()
-            old=cache.get(t,{})
-            applied=reconcile(t,values,ref) if not error else old.get('applied',[])
-            if error:
-                values=cache.get(t,{}).get('values',{})
-                ranges=cache.get(t,{}).get('ranges',{})
-            report=audit(t,values,start,ends[t],ref,error)
-            fresh[t]=dict(values=values,ranges=ranges,error=error,audit=report,applied=applied,
-                          updated=old.get('updated') if error else datetime.now(TZ).isoformat(timespec='seconds'))
-        cache=fresh
-        cached_at=datetime.now(TZ)
-        return cache,cached_at
+        pending=[]
+        for t in tickers:
+            entry=cache.get(t,{})
+            checked=entry.get('checked')
+            if not checked or (checked-timedelta(hours=11)).date()!=slot or (entry.get('error') and (now-checked).total_seconds()>=600):
+                pending.append(t)
+        if pending:
+            start=date(now.year-5,1,1)
+            ends={t:cutoff(t) for t in pending}
+            with ThreadPoolExecutor(max_workers=5) as pool, ThreadPoolExecutor(max_workers=5) as checks:
+                refs={t:checks.submit(safe_reference,t,start,ends[t]) for t in pending}
+                results=list(pool.map(lambda t:download(t,start),pending))
+            for t,values,ranges,error in results:
+                ref=refs[t].result()
+                old=cache.get(t,{})
+                applied=reconcile(t,values,ref) if not error else old.get('applied',[])
+                if error:
+                    values=old.get('values',{})
+                    ranges=old.get('ranges',{})
+                report=audit(t,values,start,ends[t],ref,error)
+                checked=datetime.now(TZ)
+                cache[t]=dict(values=values,ranges=ranges,error=error,audit=report,applied=applied,checked=checked,
+                              updated=old.get('updated') if error else checked.isoformat(timespec='seconds'))
+            cached_at=datetime.now(TZ)
+        # Bound the shared cache without changing the user's watchlist or local history.
+        if len(cache)>150:
+            for t in sorted(cache,key=lambda t:cache[t]['checked']):
+                if t not in tickers and len(cache)>150: cache.pop(t,None)
+        return {t:cache[t] for t in tickers},cached_at or now
 @app.get('/')
 def index(): return send_from_directory('.', 'index.html')
 @app.get('/healthz')
 def health(): return 'ok'
 @app.get('/api/snapshot')
 def snapshot():
-    data,at=refresh()
+    try: tickers=requested_tickers()
+    except ValueError as e: return jsonify(error=str(e)),400
+    data,at=refresh(tickers)
     year=datetime.now(TZ).year
     result={}
     for t,item in data.items():
@@ -101,14 +123,17 @@ def snapshot():
                          annualBase=years.get(str(year-5)),monthlyBase=years.get(str(year-1)))
         # Include the preceding year for early January windows and YTD returns.
         result[t]['daily'] = sorted((d, v) for d, v in vals.items() if d >= f'{year-1}-01-01')
+        if request.args.get('archive')=='1': result[t]['history']=sorted(vals.items())
     return jsonify(year=year,source='Yahoo Finance Close / Nasdaq / 腾讯证券 / 新浪历史校正，拆股调整，不计现金股息',fetchedAt=at.strftime('%Y-%m-%d %H:%M:%S'),stocks=result,available=sum(bool(s['latestDate']) and not s['error'] for s in result.values()),errors=[t for t,s in result.items() if s['error']])
 @app.get('/history.csv')
 def history():
-    data,at=refresh()
-    if any(not data[t]['values'] for t in TICKERS):
+    try: tickers=requested_tickers()
+    except ValueError as e: return jsonify(error=str(e)),400
+    data,at=refresh(tickers)
+    if any(not data[t]['values'] for t in tickers):
         return Response('行情数据不完整，禁止覆盖归档',status=503)
-    dates=sorted(set().union(*(data[t]['values'].keys() for t in TICKERS)))
+    dates=sorted(set().union(*(data[t]['values'].keys() for t in tickers)))
     f=io.StringIO();w=csv.writer(f)
-    w.writerow(['交易日期',*TICKERS])
-    for d in dates:w.writerow([d,*[data[t]['values'].get(d,'') for t in TICKERS]])
+    w.writerow(['交易日期',*tickers])
+    for d in dates:w.writerow([d,*[data[t]['values'].get(d,'') for t in tickers]])
     return Response(f.getvalue(),mimetype='text/csv',headers={'Cache-Control':'no-store'})
