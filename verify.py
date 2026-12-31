@@ -17,13 +17,20 @@ def reference(ticker, start, end):
 
     if '.' not in ticker:
         symbol = ticker.replace('-', '.')
-        kind = 'etf' if ticker in ('IVV','QQQ') else 'stocks'
-        data = get(f'https://api.nasdaq.com/api/quote/{symbol}/historical?assetclass={kind}&fromdate={start}&todate={end}&limit=2000')
-        for row in data['tradesTable']['rows']:
+        kinds = ('etf','stocks') if ticker in ('IVV','QQQ') else ('stocks','etf')
+        rows=None
+        for kind in kinds:
+            try:
+                data=get(f'https://api.nasdaq.com/api/quote/{symbol}/historical?assetclass={kind}&fromdate={start}&todate={end}&limit=2000')
+                rows=data['tradesTable']['rows']
+                if rows: break
+            except Exception: continue
+        if not rows: return {}
+        for row in rows:
             day = datetime.strptime(row['date'], '%m/%d/%Y').date()
             add(str(day), float(row['close'].replace('$','').replace(',','')))
     else:
-        symbol = 'hk0'+ticker[:4] if ticker.endswith('.HK') else 'sh'+ticker[:6]
+        symbol = 'hk'+ticker.split('.')[0].zfill(5) if ticker.endswith('.HK') else ('sz' if ticker.endswith('.SZ') else 'sh')+ticker[:6]
         for y in range(start.year, end.year+1, 2):
             stop = min(end,date(y+1,12,31))
             data = get(f'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,{y}-01-01,{stop},600,')
@@ -40,7 +47,7 @@ def sessions(market,start,end):
 
 def audit(ticker, values, start, end, ref, error):
     warnings = []
-    market = 'XSHG' if ticker.endswith('.SS') else 'XHKG' if ticker.endswith('.HK') else 'XNYS'
+    market = 'XSHG' if ticker.endswith(('.SS','.SZ')) else 'XHKG' if ticker.endswith('.HK') else 'XNYS'
     try:
         expected = sessions(market,start,end)
     except Exception:
