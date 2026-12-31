@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
 import csv, io, time, threading, math, re
 import yfinance as yf
+from stock_lookup import lookup
 app=Flask(__name__)
 TICKERS=['IVV','QQQ','MSFT','BRK-B','GOOGL','META','NVDA','AMZN','9992.HK','0700.HK','9988.HK','3690.HK','600519.SS']
 TZ=ZoneInfo('Asia/Shanghai')
@@ -23,9 +24,14 @@ def download(ticker,start):
         if len(vals)!=len(frame) or not vals: raise ValueError('empty response')
         # Keep the existing Close archive unchanged; derive annual intraday extrema from the same OHLC download.
         ranges={}
+        turnover={}
         for i,row in frame.iterrows():
             day=str(i.date())
             if day not in vals: continue
+            try:
+                volume=float(row['Volume'])
+                if math.isfinite(volume) and volume>0: turnover[day]=round(vals[day]*volume,2)
+            except (KeyError,TypeError,ValueError): pass
             y=day[:4]
             item=ranges.setdefault(y,{'high':None,'low':None,'highDate':None,'lowDate':None,'count':0,'expectedCount':0})
             item['expectedCount']+=1
@@ -38,10 +44,10 @@ def download(ticker,start):
                 item['high'],item['highDate']=high,day
             if item['low'] is None or low<item['low']:
                 item['low'],item['lowDate']=low,day
-        return ticker, vals, ranges, None
+        return ticker, vals, ranges, turnover, None
     except Exception as e:
         print(f'{ticker}: {type(e).__name__}',flush=True)
-        return ticker, {}, {}, 'fetch failed'
+        return ticker, {}, {}, {}, 'fetch failed'
 MAX_TICKERS=30
 TICKER_RE=re.compile(r'^(?:[A-Z]{1,6}(?:-[A-Z]{1,2})?|[0-9]{4,5}\.HK|[0-9]{6}\.(?:SS|SZ))$')
 def requested_tickers():
@@ -79,16 +85,17 @@ def refresh(tickers=None):
             with ThreadPoolExecutor(max_workers=5) as pool, ThreadPoolExecutor(max_workers=5) as checks:
                 refs={t:checks.submit(safe_reference,t,start,ends[t]) for t in pending}
                 results=list(pool.map(lambda t:download(t,start),pending))
-            for t,values,ranges,error in results:
+            for t,values,ranges,turnover,error in results:
                 ref=refs[t].result()
                 old=cache.get(t,{})
                 applied=reconcile(t,values,ref) if not error else old.get('applied',[])
                 if error:
                     values=old.get('values',{})
                     ranges=old.get('ranges',{})
+                    turnover=old.get('turnover',{})
                 report=audit(t,values,start,ends[t],ref,error)
                 checked=datetime.now(TZ)
-                cache[t]=dict(values=values,ranges=ranges,error=error,audit=report,applied=applied,checked=checked,
+                cache[t]=dict(values=values,ranges=ranges,turnover=turnover,error=error,audit=report,applied=applied,checked=checked,
                               updated=old.get('updated') if error else checked.isoformat(timespec='seconds'))
             cached_at=datetime.now(TZ)
         # Bound the shared cache without changing the user's watchlist or local history.
@@ -98,6 +105,13 @@ def refresh(tickers=None):
         return {t:cache[t] for t in tickers},cached_at or now
 @app.get('/')
 def index(): return send_from_directory('.', 'index.html')
+@app.get('/api/lookup')
+def lookup_stock():
+    q=request.args.get('query','').strip()
+    market=request.args.get('market','all')
+    if not q or len(q)>60 or market not in ('all','us','hk','sh','sz'):
+        return jsonify(error='请输入有效股票名称或代码'),400
+    return jsonify(results=lookup(q,market))
 @app.get('/healthz')
 def health(): return 'ok'
 @app.get('/api/snapshot')
@@ -144,3 +158,68 @@ def history():
     w.writerow(['交易日期',*tickers])
     for d in dates:w.writerow([d,*[data[t]['values'].get(d,'') for t in tickers]])
     return Response(f.getvalue(),mimetype='text/csv',headers={'Cache-Control':'no-store'})
+
+@app.get('/turnover')
+def turnover_page(): return send_from_directory('.', 'turnover.html')
+
+def turnover_series(item):
+    # Use the historical completed trading sessions returned by Yahoo (positive volume only).
+    values=item.get('turnover',{})
+    days=sorted(values)
+    if not days: return {'daily':[],'week':[],'month':[],'latestDate':None,'missing':[],'error':item.get('error') or 'no turnover data'}
+    asof=date.fromisoformat(days[-1])
+    missing=set(item.get('audit',{}).get('missing',[])) | (set(item.get('values',{}))-set(values))
+    def change(v,p):return round((v/p-1)*100,2) if p and p>0 else None
+    daily=[]
+    for i,d in enumerate(days[-30:],max(0,len(days)-30)):
+        prev=days[i-1] if i else None
+        pct=change(values[d],values[prev]) if prev and not any(prev<m<d for m in missing) else None
+        daily.append({'date':d,'amount':round(values[d]/1e8,3),'change':pct})
+    def week_start(d):return d-timedelta(days=d.weekday())
+    def month_back(d,n):
+        index=d.year*12+d.month-1-n
+        return date(index//12,index%12+1,1)
+    weeks=[week_start(asof)-timedelta(weeks=i) for i in range(8,-1,-1)]
+    months=[month_back(asof,i) for i in range(6,-1,-1)]
+    def summarize(starts,key):
+        records=[]
+        by={}
+        for d in days:
+            day=date.fromisoformat(d)
+            period=key(day)
+            if period>=starts[0]: by.setdefault(period,[]).append(d)
+        missing_periods={}
+        for d in missing:
+            day=date.fromisoformat(d)
+            if starts[0]<=day<=asof:
+                p=key(day)
+                missing_periods[p]=missing_periods.get(p,0)+1
+        prev=None
+        previous_missing=False
+        for p in starts:
+            ds=by.get(p,[])
+            avg=sum(values[d] for d in ds)/len(ds) if ds else None
+            records.append({'date':p.isoformat(),'amount':round(avg/1e8,3) if avg is not None else None,
+                'change':change(avg,prev) if avg is not None and not missing_periods.get(p,0) and not previous_missing else None,'count':len(ds),
+                'missing':missing_periods.get(p,0)})
+            prev=avg
+            previous_missing=bool(missing_periods.get(p,0))
+        return records[1:]
+    week=summarize(weeks,week_start)
+    month=summarize(months,lambda d:d.replace(day=1))
+    oldest=min(weeks[1],months[1],date.fromisoformat(days[-30] if len(days)>=30 else days[0])).isoformat()
+    return {'daily':daily,'week':week,'month':month,'latestDate':days[-1],
+        'missing':sorted(d for d in missing if oldest<=d),'error':item.get('error'),
+        'updated':item.get('updated')}
+
+@app.get('/api/turnover')
+def turnover_data():
+    try: tickers=requested_tickers()
+    except ValueError as e:return jsonify(error=str(e)),400
+    data,at=refresh(tickers)
+    out={}
+    for t,item in data.items():
+        out[t]=turnover_series(item)
+        out[t]['currency']='HKD' if t.endswith('.HK') else 'CNY' if t.endswith(('.SS','.SZ')) else 'USD'
+    return jsonify(stocks=out,fetchedAt=at.strftime('%Y-%m-%d %H:%M:%S'),
+        source='Yahoo Finance 日线收盘价×成交股数；估算成交金额，各市场本币，不是资金净流入')
