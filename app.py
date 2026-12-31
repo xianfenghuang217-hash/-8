@@ -48,9 +48,16 @@ def requested_tickers():
     raw=request.args.get('tickers')
     if raw is None: return list(TICKERS)
     if not raw: return []
-    parts=list(dict.fromkeys(raw.upper().split(',')))
-    if len(parts)>MAX_TICKERS or any(not TICKER_RE.fullmatch(t) for t in parts):
+    raw_parts=raw.upper().split(',')
+    if len(raw_parts)>MAX_TICKERS or any(not TICKER_RE.fullmatch(t) for t in raw_parts):
         raise ValueError('无效股票代码或超过30只限制')
+    parts=[]
+    for t in raw_parts:
+        if t.endswith('.HK'):
+            number=int(t[:-3])
+            if not number: raise ValueError('无效港股代码')
+            t=f'{number:04d}.HK'
+        if t not in parts: parts.append(t)
     return parts
 
 def refresh(tickers=None):
