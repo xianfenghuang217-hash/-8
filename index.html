@@ -170,7 +170,20 @@
         </div>
       </div>
 
-      <!-- 市场分组选择器 -->
+<details id="watchManager" class="mt-4 border border-slate-200 rounded-xl bg-white">
+        <summary class="cursor-pointer px-4 py-3 font-semibold text-sm text-slate-800">股票管理 · 添加 / 移除</summary>
+        <div class="px-4 pb-4 space-y-3">
+          <form id="watchAdd" class="flex flex-wrap items-end gap-2">
+            <label class="text-sm text-slate-700">市场<select id="watchMarket" class="block border border-slate-300 rounded-lg px-3 py-2 mt-1 bg-white"><option value="us">美股 / ETF</option><option value="hk">港股</option><option value="sh">A股 · 沪市</option><option value="sz">A股 · 深市</option></select></label>
+            <label class="text-sm text-slate-700 flex-1 min-w-[120px]">股票代码<input id="watchCode" required maxlength="12" placeholder="例如 AAPL" class="block w-full border border-slate-300 rounded-lg px-3 py-2 mt-1" autocomplete="off"></label>
+            <label class="text-sm text-slate-700 flex-1 min-w-[120px]">显示名称（选填）<input id="watchName" maxlength="28" placeholder="例如 苹果" class="block w-full border border-slate-300 rounded-lg px-3 py-2 mt-1" autocomplete="off"></label>
+            <button id="watchAddBtn" type="submit" class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg px-4 py-2 text-sm font-semibold">添加股票</button>
+          </form>
+          <p id="watchStatus" role="status" class="text-sm text-slate-600">名单保存在本浏览器，移除仅停止追踪，保留已取得的历史记录。最多30只。</p>
+          <div id="watchItems" class="grid gap-2 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"></div>
+        </div>
+      </details>
+            <!-- 市场分组选择器 -->
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <!-- 美股 / ETF -->
         <div class="bg-slate-50/70 rounded-xl p-3 border border-slate-100">
@@ -542,10 +555,77 @@
       }
     ];
 
+
+    const WATCH_KEY='stock-dashboard.watchlist.v1';
+    const HISTORY_PREFIX='stock-dashboard.history.v1.';
+    const SAFE_TICKER=/^(?:[A-Z]{1,6}(?:-[A-Z]{1,2})?|[0-9]{4,5}\.HK|[0-9]{6}\.(?:SS|SZ))$/;
+    const SAFE_NAME=/^[\p{L}\p{N} .·()（）_-]{1,28}$/u;
+    const palette=['#2563eb','#7c3aed','#0891b2','#475569','#ea580c','#0284c7','#16a34a','#d97706','#ec4899','#0d9488','#f97316','#eab308'];
+    function normalizeWatch(m,code,name) {
+      let t=code.trim().toUpperCase();
+      if(m==='us'){t=t.replace('.', '-');if(!/^[A-Z]{1,6}(?:-[A-Z]{1,2})?$/.test(t))throw Error('请输入有效美股代码，例如 AAPL 或 BRK-B');}
+      else if(m==='hk'){t=t.replace(/\.HK$/,'');if(!/^\d{1,5}$/.test(t)||Number(t)===0)throw Error('请输入有效港股数字代码');t=t.padStart(4,'0')+'.HK';}
+      else {t=t.replace(/\.(SS|SZ)$/,'');if(!/^\d{6}$/.test(t)||!['sh','sz'].includes(m))throw Error('请输入6位A股代码');t+='.'+(m==='sh'?'SS':'SZ');}
+      let n=name.trim()||DEFAULT_STOCKS.find(x=>x.ticker===t)?.name||t;
+      if(!SAFE_NAME.test(n))throw Error('名称仅支持中英文、数字、空格及常见分隔符');
+      return {ticker:t,name:n,market:m==='us'?'us':'hkcn',currency:m==='us'?'USD':m==='hk'?'HKD':'CNY',color:palette[[...t].reduce((s,c)=>s+c.charCodeAt(0),0)%palette.length],isDemo:true,annual:Array(5).fill(null),monthly:Array(12).fill(null)};
+    }
+    function getWatchlist(){
+      try {const raw=localStorage.getItem(WATCH_KEY);if(raw!==null){const saved=JSON.parse(raw);if(Array.isArray(saved)&&saved.length<=30){let out=[],seen=new Set();for(const x of saved){if(!SAFE_TICKER.test(x.ticker)||!SAFE_NAME.test(x.name)||seen.has(x.ticker))throw Error('Invalid list');const m=x.ticker.endsWith('.HK')?'hk':x.ticker.endsWith('.SS')?'sh':x.ticker.endsWith('.SZ')?'sz':'us';let clean=normalizeWatch(m,x.ticker,x.name);if(/^#[a-f0-9]{6}$/i.test(x.color))clean.color=x.color;out.push(clean);seen.add(x.ticker)}return out;}}}catch(e){console.warn('Watchlist read failed',e)}
+      return JSON.parse(JSON.stringify(DEFAULT_STOCKS));
+    }
+    let watchlist=getWatchlist();
+    let watchBusy=false, loadGeneration=0;
+    function saveWatchlist(next){try{localStorage.setItem(WATCH_KEY,JSON.stringify(next));return true}catch(e){watchMessage('浏览器无法保存名单，请允许本地存储后重试。',true);return false}}
+    function watchMessage(text,error=false){const n=document.getElementById('watchStatus');n.textContent=text;n.style.color=error?'#b91c1c':'#475569'}
+    function saveHistory(t,p,meta){
+      if(!Array.isArray(p?.history)||!p.history.length||p.error)return true;
+      try{let prior={};try{prior=JSON.parse(localStorage.getItem(HISTORY_PREFIX+t)||'{}')}catch(e){}
+        const rows=new Map([...(Array.isArray(prior.history)?prior.history:[]),...p.history]);
+        localStorage.setItem(HISTORY_PREFIX+t,JSON.stringify({ticker:t,name:meta?.name||t,updated:p.updated,history:[...rows.entries()].sort((a,b)=>a[0].localeCompare(b[0]))}));
+        return true;
+      }catch(e){return false}
+    }
+    function renderWatchManager(){
+      const box=document.getElementById('watchItems');box.replaceChildren();
+      for(const x of watchlist){const card=document.createElement('div');card.className='flex justify-between items-center gap-2 border border-slate-200 rounded-lg p-2';
+        const label=document.createElement('span');label.className='text-sm text-slate-800';label.textContent=x.name+' · '+x.ticker;
+        const btn=document.createElement('button');btn.type='button';btn.className='px-2 py-1 rounded border border-slate-200 text-sm text-slate-600 hover:text-red-700 hover:border-red-200';btn.textContent='移除';btn.disabled=watchBusy;btn.setAttribute('aria-label','移除 '+x.name);
+        btn.onclick=()=>{if(watchBusy)return;const next=watchlist.filter(s=>s.ticker!==x.ticker);if(!saveWatchlist(next))return;watchlist=next;selectedTickers.delete(x.ticker);onlineStocks=onlineStocks.filter(s=>s.ticker!==x.ticker);stocks=stocks.filter(s=>s.ticker!==x.ticker);renderWatchManager();updateAll();watchMessage('已移除 '+x.ticker+'，保留本地历史数据。');loadPrices();};
+        card.append(label,btn);box.append(card);
+      }
+      if(!watchlist.length){const empty=document.createElement('p');empty.className='text-sm text-slate-500';empty.textContent='暂无追踪股票，添加一只即可开始。';box.append(empty)}
+      document.getElementById('watchAddBtn').disabled=watchBusy||watchlist.length>=30;
+    }
+    async function getSnapshot(list,archive=true){
+      const q=new URLSearchParams({tickers:list.map(s=>s.ticker).join(','),archive:archive?'1':'0'});
+      const r=await fetch('/api/snapshot?'+q,{cache:'no-store'});
+      if(!r.ok)throw Error('行情接口暂不可用');
+      return r.json();
+    }
+    function initWatchManager(){
+      renderWatchManager();
+      const market=document.getElementById('watchMarket'),code=document.getElementById('watchCode');
+      market.onchange=()=>{code.placeholder=market.value==='us'?'例如 AAPL':market.value==='hk'?'例如 0700':market.value==='sh'?'例如 600519':'例如 000001'};
+      document.getElementById('watchAdd').onsubmit=async(e)=>{
+        e.preventDefault();if(watchBusy||watchlist.length>=30)return;
+        let stock;try{stock=normalizeWatch(market.value,code.value,document.getElementById('watchName').value);if(watchlist.some(x=>x.ticker===stock.ticker))throw Error('这只股票已在追踪名单中。')}catch(err){watchMessage(err.message,true);return}
+        watchBusy=true;renderWatchManager();watchMessage('正在验证 '+stock.ticker+' 的真实历史行情…');
+        try{const d=await getSnapshot([stock]);const p=d.stocks?.[stock.ticker];if(!p?.latestDate||p.error||!p.count)throw Error('暂时未取得有效历史行情，请检查代码或稍后重试。');
+          const next=[...watchlist,stock];if(!saveWatchlist(next))return;
+          watchlist=next;selectedTickers.add(stock.ticker);const saved=saveHistory(stock.ticker,p,stock);
+          code.value='';document.getElementById('watchName').value='';
+          watchMessage('已添加 '+stock.ticker+'，'+(saved?'已保存历史数据。':'浏览器历史存储空间不足。')+(p.audit?.verified?' 收盘价核验通过。':' 部分收盘价尚未完全核实，详见上方。'),!saved);
+          await loadPrices();
+        }catch(err){watchMessage(err.message||'添加失败，请稍后重试。',true)}finally{watchBusy=false;renderWatchManager()}
+      };
+    }
+
     // 应用状态
-    let onlineStocks = JSON.parse(JSON.stringify(DEFAULT_STOCKS));
+    let onlineStocks = JSON.parse(JSON.stringify(watchlist));
     let stocks = JSON.parse(JSON.stringify(onlineStocks));
-    let selectedTickers = new Set(['IVV', 'QQQ', 'MSFT', 'BRK-B', 'NVDA']);
+    let selectedTickers = new Set(watchlist.filter(s=>['IVV','QQQ','MSFT','BRK-B','NVDA'].includes(s.ticker)).map(s=>s.ticker));
+    if(!selectedTickers.size&&watchlist.length) selectedTickers.add(watchlist[0].ticker);
     let currentPeriod = 'annual';
     function periodChange(series,i,base) {
       const prev=i ? series[i-1] : base;
@@ -900,6 +980,7 @@
     // 7. 弹窗：导入 / 编辑数据
     // =========================================================================
     function openEditModal() {
+      if(!stocks.length){showToast('请先添加股票');return;}
       const select = document.getElementById('modalStockSelect');
       select.innerHTML = stocks.map(s => `<option value="${s.ticker}">${s.name} (${s.ticker}) - ${s.currency}</option>`).join('');
       modalTicker = selectedTickers.size > 0 ? Array.from(selectedTickers)[0] : stocks[0].ticker;
@@ -1117,7 +1198,7 @@
           } else if (preset === 'hkcn') {
             selectedTickers = new Set(stocks.filter(s => s.market === 'hkcn').map(s => s.ticker));
           } else if (preset === 'core') {
-            selectedTickers = new Set(['IVV', 'QQQ', 'MSFT', 'BRK-B', 'META']);
+            selectedTickers = new Set(stocks.filter(s=>['IVV','QQQ','MSFT','BRK-B','META'].includes(s.ticker)).map(s=>s.ticker));
           }
           updateAll();
         });
@@ -1186,7 +1267,8 @@
       const download = document.getElementById('dailyExport');
       const info = document.getElementById('dailyInfo');
       const table = document.getElementById('dailyTable');
-      const series = DEFAULT_STOCKS.map(stock => {
+      filter.replaceChildren(new Option('全部股票及 ETF',''));
+      const series = watchlist.map(stock => {
         const {ticker, name} = stock;
         filter.add(new Option(`${ticker} · ${name}`, ticker));
         const points = new Map();
@@ -1194,7 +1276,7 @@
         // Compute before slicing so the oldest displayed day has a baseline.
         for (const [date, close] of snapshot.stocks[ticker]?.daily || []) {
           if (!Number.isFinite(close) || close <= 0) continue;
-          points.set(date, {close, change: previous === null || snapshot.stocks[ticker].audit.missing.some(d=>d>previousDate && d<date) ? null : (close / previous - 1) * 100});
+          points.set(date, {close, change: previous === null || (snapshot.stocks[ticker]?.audit?.missing||[]).some(d=>d>previousDate && d<date) ? null : (close / previous - 1) * 100});
           previous = close; previousDate=date;
         }
         return {...stock, points};
@@ -1244,15 +1326,19 @@
     }
 
     async function loadPrices() {
+      const generation=++loadGeneration;
       try {
-        const res=await fetch('/api/snapshot',{cache:'no-store'});
-        if(!res.ok) throw Error('数据接口暂不可用');
-        const d=await res.json();
+        const d=await getSnapshot(watchlist);
+        if(generation!==loadGeneration)return;
+        let archiveFailed=false;
+        for(const s of watchlist){if(!saveHistory(s.ticker,d.stocks[s.ticker],s))archiveFailed=true;}
+        if(archiveFailed)watchMessage('行情已更新，但浏览器历史存储空间不足；此前保存的数据保留。',true);
+        document.getElementById('auditRows').replaceChildren();
         const entries=Object.entries(d.stocks);
         const bad=entries.filter(([,p])=>!p.audit?.verified).map(([t])=>t);
         const banner=document.getElementById('auditStatus');
         banner.style.color=bad.length?'#9a3412':'#155e52';
-        banner.textContent='最近刷新 '+d.fetchedAt+'（北京） · '+(13-bad.length)+'/13 收盘价核验通过'+(bad.length?' · ⚠ 尚未完全核实：'+bad.join('、')+'，详见下方':'');
+        banner.textContent='最近刷新 '+d.fetchedAt+'（北京） · '+(entries.length-bad.length)+'/'+entries.length+' 收盘价核验通过'+(bad.length?' · ⚠ 尚未完全核实：'+bad.join('、')+'，详见下方':'');
         for(const [t,p] of entries){
           const row=document.createElement('div'), a=p.audit;
           row.textContent=t+' · 行情截至 '+(p.latestDate||'—')+' · 更新 '+(p.updated||'—')+' · '+a.source+' 一致 '+a.matched+'/'+p.count+' · 历史校正 '+p.corrected.length+' 条 · '+(a.verified?'通过':'⚠ '+a.warnings.join('，'));
@@ -1260,16 +1346,17 @@
         }
         displayYear=d.year;
         ANNUAL_LABELS=Array.from({length:5},(_,i)=>String(displayYear-4+i));
-        onlineStocks=DEFAULT_STOCKS.map(s=>{
+        onlineStocks=watchlist.map(s=>{
           const p=d.stocks[s.ticker];
           return {...s,annualBase:p?.annualBase,monthlyBase:p?.monthlyBase,ytdRange:p?.ytdRange||null,latestDate:p?.latestDate||null,annual:p?.annual||Array(5).fill(null),monthly:p?.monthly||Array(12).fill(null),isDemo:!p?.latestDate||Boolean(p?.error)};
         });
         stocks=JSON.parse(JSON.stringify(onlineStocks));
-        document.getElementById('dataStatus').textContent='成功取得 '+d.available+'/13 只；'+(d.errors.length?'缺失/过期：'+d.errors.join('、'):'所有标的均返回历史行情')+'。各市场日期可能不同。';
+        document.getElementById('dataStatus').textContent='成功取得 '+d.available+'/'+watchlist.length+' 只；'+(d.errors.length?'缺失/过期：'+d.errors.join('、'):'所有标的均返回历史行情')+'。各市场日期可能不同。';
         document.getElementById('dataFooter').textContent='行情抓取 '+d.fetchedAt+'（北京时间）';
         updateAll();
         initDaily(d);
       } catch(e) {
+        if(generation!==loadGeneration)return;
         document.getElementById('auditStatus').textContent='⚠ 加载失败，未核实';
         document.getElementById('dailyInfo').textContent='行情暂不可用，请刷新重试。';
         document.getElementById('dataStatus').textContent='在线行情暂不可用，请稍后刷新。不会展示演示价格。';
@@ -1278,6 +1365,7 @@
     }
     window.addEventListener('DOMContentLoaded', () => {
       initEvents();
+      initWatchManager();
       updateAll();
       loadPrices();
       let resizeTimer;
